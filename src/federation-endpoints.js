@@ -1,6 +1,7 @@
 import dns from 'node:dns/promises';
 import https from 'node:https';
 import net from 'node:net';
+import { guardFederationBody } from './federation-stream.js';
 
 function ipv4Number(address) {
   const parts = address.split('.').map(Number);
@@ -154,10 +155,10 @@ export async function getFederationJson(value, path, headers, { timeoutMs = 1000
   });
 }
 
-export async function openFederationStream(value, path, headers, { timeoutMs = 12000, resolver } = {}) {
+export async function openFederationStream(value, path, headers, { timeoutMs = 12000, bodyTimeoutMs = 30000, resolver } = {}) {
   const resolved=await resolveFederationEndpoint(value,'public',resolver),selected=resolved.addresses[0],target=new URL(path,`${resolved.url}/`);
   return await new Promise((resolve,reject)=>{
-    const request=https.request(target,{method:'GET',timeout:timeoutMs,headers:{Accept:'audio/*, application/json',...headers},lookup:(_hostname,options,callback)=>options?.all?callback(null,[selected]):callback(null,selected.address,selected.family)},response=>{request.setTimeout(0);resolve({request,response});});
+    const request=https.request(target,{method:'GET',timeout:timeoutMs,headers:{Accept:'audio/*, application/json',...headers},lookup:(_hostname,options,callback)=>options?.all?callback(null,[selected]):callback(null,selected.address,selected.family)},response=>{request.setTimeout(0);resolve({request,response:guardFederationBody(response,request,bodyTimeoutMs)});});
     request.on('timeout',()=>request.destroy(Object.assign(new Error('Истекло время подключения к аудиопотоку'),{code:'stream_timeout'})));
     request.on('error',reject);request.end();
   });

@@ -2,8 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 
 function safeTokenEquals(expected, supplied) {
-  return Boolean(expected && supplied && supplied.length === expected.length
-    && crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected)));
+  if (!expected || !supplied) return false;
+  const actualBytes = Buffer.from(supplied);
+  const expectedBytes = Buffer.from(expected);
+  return actualBytes.length === expectedBytes.length
+    && crypto.timingSafeEqual(actualBytes, expectedBytes);
 }
 
 export function createOperationalHttpController({ db, storageDir, workerMode, softwareVersion, metricsToken, registrationEnabled, observability, sendJson, accessStorage = fs.accessSync }) {

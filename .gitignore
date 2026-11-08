@@ -6,7 +6,7 @@ storage/
 android/.gradle/
 android/**/build/
 android/local.properties
-builds/*.apk
+builds/
 dist/
 android/builds/
 packaging/.stage/

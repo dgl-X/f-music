@@ -156,14 +156,21 @@ export function createFederationMediaService({ db, federation, availability, sto
       const headers = signFederationRequest({ method:'GET', targetUri, nodeId:identity.node_id, privateKeyPem:identity.private_key_pem });
       const upstream = await openStream(peer.endpoint, remotePath, headers);
       const status = upstream.response.statusCode || 502;
-      if (status === 200 || status === 206) await availability.recordSuccess(peer.node_id);
-      else if (status >= 500) await availability.recordFailure(peer.node_id, `HTTP ${status}`);
+      if (status >= 500) await availability.recordFailure(peer.node_id, `HTTP ${status}`);
       const allowed = ['content-type','content-length','content-range','accept-ranges','x-music-variant','x-music-sha256','cache-control'];
       const responseHeaders = Object.fromEntries(allowed.filter(name => upstream.response.headers[name] != null).map(name => [name, upstream.response.headers[name]]));
       res.writeHead(upstream.response.statusCode || 502, responseHeaders);
       let released = false;
       const done = () => { if (!released) { released = true; releaseCounter(outgoingStreams, peer.node_id); } };
-      upstream.response.once('close', done); upstream.response.once('error', () => res.destroy()); req.once('aborted', () => upstream.request.destroy());
+      upstream.response.once('close', done);
+      upstream.response.once('end', () => {
+        if (status === 200 || status === 206) availability.recordSuccess(peer.node_id).catch(() => {});
+      });
+      upstream.response.once('error', error => {
+        if (!res.destroyed && !req.aborted) availability.recordFailure(peer.node_id, error.message || error).catch(() => {});
+        res.destroy();
+      });
+      req.once('aborted', () => upstream.request.destroy());
       res.once('close', () => { if (!res.writableEnded) { upstream.request.destroy(); upstream.response.destroy(); } });
       upstream.response.pipe(res);
     } catch (error) {

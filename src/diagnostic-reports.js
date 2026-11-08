@@ -21,6 +21,14 @@ export function normalizeDiagnosticReport(body = {}) {
     for(const key of numbers)if(Number.isFinite(value[key]))result[key]=Math.max(-1,Math.min(Number.MAX_SAFE_INTEGER,value[key]));
     return result;
   };
+  if(['local','connect_remote'].includes(body.details?.playback_scope))details.playback_scope=body.details.playback_scope;
+  if(body.details?.local_player)details.local_player=safeSection(body.details.local_player,
+    ['playing','play_when_ready'],['state','position_ms','duration_ms','buffered_ms']);
+  if(body.details?.local_queue){
+    const value=body.details.local_queue;
+    details.local_queue=safeSection(value,['shuffle','has_next'],['count','index','repeat']);
+    if(typeof value.source==='string')details.local_queue.source=value.source.slice(0,160);
+  }
   if(body.details?.session){
     const value=body.details.session;
     details.session=safeSection(value,[],['started_at_ms','age_ms','event_count','log_bytes','dropped_events']);

@@ -1,4 +1,5 @@
 import { ShuffleNavigator, nextPlayableIndex } from './shuffle-navigator.js';
+import { setupExpandedPlayer } from './expanded-player.js';
 import { AudioMemoryCache, audioRecoveryDecision } from './audio-cache.js';
 import { parseWebRoute, webRouteForState } from './web-router.js';
 import { ConnectClient, availableConnectDevices, remotePlaybackActive } from './connect-client.js';
@@ -10,8 +11,10 @@ import { settingsPortalMode, settingsPortalView } from './settings-portal.js';
 import { waitForPlayback, webConnectPlaybackStatus, connectPositionAdvances } from './connect-playback.js';
 import { artistAlbumMeta, groupArtistAlbums, groupArtistTracks } from './artist-tracks.js';
 import { browserPlaybackCodecs, MediaPlaybackClient, mediaCacheKey, mediaPlaybackLabel, PlaybackRequestGate } from './media-playback-client.js';
+import { MediaStallGuard } from './media-stall-guard.js';
 
 const app = document.querySelector('#app');
+let expandedPlayer;
 const androidSettingsPortal=settingsPortalMode(location.search);
 if(androidSettingsPortal)document.body.classList.add('android-settings-portal');
 const api = async (url, options = {}) => {
@@ -29,6 +32,8 @@ let currentQueueRequest = '';
 let currentIndex = -1;
 const playbackFailures = new Set();
 let playbackErrorTimer = null;
+const webStallGuard = new MediaStallGuard();
+let webStallTimer = null;
 let activeView = 'liked';
 let activeArtist = '';
 let activeArtistId = 0;
@@ -87,6 +92,7 @@ function updateConnectIndicator(state=connectState){
 }
 
 function applyLocationRoute() {
+  clearTimeout(searchTimer);
   const route=parseWebRoute(location.pathname,location.search);
   activeView=route.view;
   activeArtist='';activeArtistId=route.artistId;activeAlbum='';activeAlbumId=route.albumId;
@@ -166,6 +172,7 @@ function renderSetup(status) {
 }
 
 function renderAuth(isSetup) {
+  expandedPlayer?.destroy(); expandedPlayer = null;
   listeningTracker?.stop({revoke:true});listeningTracker=null;listeningPageLifecycle?.abort();
   connectClient?.stop();connectClient=null;connectState=null;clearInterval(connectUiTimer);connectUiTimer=null;
   cancelAudioPrefetch();
@@ -195,6 +202,7 @@ function renderRegistration() {
 }
 
 async function renderLibrary(user) {
+  expandedPlayer?.destroy(); expandedPlayer = null;
   sessionUser=user;
   const initialRoute=applyLocationRoute();
   app.innerHTML = `<section class="shell"><header><div class="brand">◉ ${escapeHtml(instanceName)}</div><div class="user"><span>${escapeHtml(user.display_name)}</span><button class="secondary" id="web-settings">Настройки</button><button class="secondary" id="logout">Выйти</button></div></header>
@@ -204,7 +212,7 @@ async function renderLibrary(user) {
     <div class="active-filter" id="active-filter"></div><div id="catalog-content"></div></section></div></section>
     <section class="player-bar" id="player-bar" aria-label="Музыкальный плеер">
       <audio id="player" preload="metadata"></audio>
-      <div class="now-playing"><div class="cover" id="now-cover">♫</div><button class="now-text" id="now-details" title="Открыть трек"><span class="now-title" id="now-title">Выберите трек</span><span class="now-artist" id="now-artist">Family Music</span><small id="media-status" role="status" aria-live="polite"></small><small id="connect-status" role="status" aria-live="polite"></small></button><button class="player-like" id="player-like" title="Мне нравится" aria-label="Добавить во Мне нравится">♡</button></div>
+      <div class="now-playing"><button type="button" class="cover" id="now-cover" aria-label="Развернуть плеер">♫</button><button class="now-text" id="now-details" title="Открыть трек"><span class="now-title" id="now-title">Выберите трек</span><span class="now-artist" id="now-artist">Family Music</span><small id="media-status" role="status" aria-live="polite"></small><small id="connect-status" role="status" aria-live="polite"></small></button><button class="player-like" id="player-like" title="Мне нравится" aria-label="Добавить во Мне нравится">♡</button></div>
       <div class="transport"><div class="transport-buttons"><button class="mode-control" id="shuffle" title="Перемешать">⌘</button><button class="control" id="previous" title="Предыдущий">‹</button><button class="control main-control" id="toggle" title="Воспроизвести">▶</button><button class="control" id="next" title="Следующий">›</button><button class="mode-control" id="repeat" title="Повтор выключен">↻</button></div><div class="timeline"><span id="elapsed">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Позиция воспроизведения"><span id="total">0:00</span></div></div>
       <div class="volume"><button class="mode-control" id="normalization" title="Выравнивание громкости">RG</button><span>♩</span><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Громкость"><button class="mode-control connect-toggle" id="connect-toggle" title="Слушать на другом устройстве" hidden>▧</button><button class="queue-toggle" id="queue-toggle" title="Очередь">☷</button></div>
     </section><aside class="queue-panel" id="queue-panel"><div class="queue-header"><div><strong>Очередь</strong><span id="queue-count"></span></div><button id="queue-close" aria-label="Закрыть">×</button></div><div class="queue-list" id="queue-list"></div></aside>`;
@@ -472,6 +480,8 @@ function changeOwnPassword(){passwordDialog({title:'Смена пароля',req
 function resetUserPassword(id,name){passwordDialog({title:`Новый пароль: ${name}`,requiresCurrent:false,onSubmit:values=>api(`/api/v1/users/${id}/password`,{method:'PUT',body:JSON.stringify(values)})});}
 
 function switchView(view,historyMode='push') {
+  clearTimeout(searchTimer);
+  if(view!==activeView)searchQuery='';
   pageIndex=0;
   if(view!=='settings'){settingsSection='';openingSettingsSection='';}
   if(view!=='not-found')unknownRoutePath='';
@@ -716,6 +726,7 @@ function setupListeningTracker(){
 }
 
 function setupPlayer() {
+  expandedPlayer = setupExpandedPlayer({root:document.querySelector('#player-bar'),cover:document.querySelector('#now-cover'),shell:document.querySelector('.shell'),queuePanel:document.querySelector('#queue-panel')});
   const player=document.querySelector('#player'), toggle=document.querySelector('#toggle'), seek=document.querySelector('#seek'), volume=document.querySelector('#volume');
   mediaPlaybackClient=new MediaPlaybackClient({api,codecs:browserPlaybackCodecs(player)});
   const savedVolume=Number(localStorage.getItem('music-volume') ?? 0.8);player.volume=savedVolume;volume.value=savedVolume;
@@ -730,12 +741,36 @@ function setupPlayer() {
   player.onpause=()=>{ if(!webMediaPreparing){toggle.textContent='▶';toggle.title='Воспроизвести';}if('mediaSession' in navigator)navigator.mediaSession.playbackState='paused'; updatePlayingState();cancelAudioPrefetch();scheduleStateSave(); };
   for(const event of ['playing','waiting','stalled','seeking','seeked'])player.addEventListener(event,scheduleStateSave);
   player.onended=()=>{if(webMediaPreparing)return;playbackFailures.delete(queue[currentIndex]?.id);if(repeatMode==='one')playTrack(currentIndex);else advanceTrack(1,true);};
-  player.onerror=()=>{const failed=queue[currentIndex];if(!failed||webMediaPreparing)return;if(tryCompatibleSource(failed,player))return;const key=audioCacheKey(failed),cached=audioCache.get(key),decision=audioRecoveryDecision({usingCache:Boolean(activeBlobUrl),cachedCopy:Boolean(cached),attempted:blobFallbackTrackId===failed.id});if(decision!=='skip'){blobFallbackTrackId=failed.id;if(decision==='cache'){activeBlobUrl=cached;player.src=cached;}else{activeBlobUrl='';player.src=streamUrl(failed);audioCache.delete(key);}safePlay(player);return;}playbackFailures.add(failed.id);clearTimeout(playbackErrorTimer);playbackErrorTimer=setTimeout(()=>{if(queue[currentIndex]?.id===failed.id)advanceTrack(1,true);},250);};
+  player.onerror=()=>handleWebMediaError(player);
+  clearInterval(webStallTimer);webStallGuard.reset();
+  webStallTimer=setInterval(()=>checkWebMediaStall(),1000);
   player.ontimeupdate=()=>{ if(connectRemoteActive()||!player.duration)return; seek.value=String(Math.round(player.currentTime/player.duration*1000)); document.querySelector('#elapsed').textContent=duration(player.currentTime);if(Date.now()-lastPositionSave>3000){lastPositionSave=Date.now();if(!queue[currentIndex]?.external_preview)localStorage.setItem('music-position',String(player.currentTime));updateMediaPosition();scheduleStateSave();} };
   player.onloadedmetadata=()=>{ if(!connectRemoteActive())document.querySelector('#total').textContent=duration(player.duration); };
   seek.oninput=()=>{const position=Number(seek.value)/1000*(connectRemoteActive()?Number(connectState?.duration_seconds||0):player.duration);if(connectRemoteActive())connectClient.command('seek',{position_seconds:position}).catch(()=>{});else if(player.duration)player.currentTime=position;};
   volume.oninput=()=>{localStorage.setItem('music-volume',volume.value);if(connectRemoteActive())connectClient.command('set_volume',{volume:Number(volume.value)}).catch(()=>{});else if(audioGain)applyWebGain();else player.volume=Number(volume.value);};
   setupMediaSession();
+}
+
+function handleWebMediaError(player){
+  const failed=queue[currentIndex];if(!failed||webMediaPreparing||connectPreparing||connectRemoteActive())return;
+  if(tryCompatibleSource(failed,player))return;
+  const key=audioCacheKey(failed),cached=audioCache.get(key),decision=audioRecoveryDecision({usingCache:Boolean(activeBlobUrl),cachedCopy:Boolean(cached),attempted:blobFallbackTrackId===failed.id});
+  if(decision!=='skip'){
+    blobFallbackTrackId=failed.id;
+    if(decision==='cache'){activeBlobUrl=cached;player.src=cached;}
+    else{activeBlobUrl='';player.src=streamUrl(failed);audioCache.delete(key);}
+    safePlay(player);return;
+  }
+  playbackFailures.add(failed.id);clearTimeout(playbackErrorTimer);
+  playbackErrorTimer=setTimeout(()=>{if(queue[currentIndex]?.id===failed.id&&!webMediaPreparing&&!connectPreparing&&!connectRemoteActive())advanceTrack(1,true);},250);
+}
+
+function checkWebMediaStall(now=Date.now()){
+  const player=document.querySelector('#player'),track=queue[currentIndex];
+  const stuck=webStallGuard.check({key:track?.id+'\n'+player?.getAttribute('src'),position:Number(player?.currentTime)||0,
+    active:Boolean(track?.remote&&!activeBlobUrl&&!player?.paused&&!player?.ended&&!player?.seeking&&!webMediaPreparing&&!connectPreparing&&!connectRemoteActive()),waiting:player?.readyState<3},now);
+  if(!stuck)return;
+  setMediaStatus('Удалённый источник не отвечает');player.pause();handleWebMediaError(player);
 }
 
 function advanceTrack(direction,automatic=false){
@@ -1014,7 +1049,7 @@ async function loadCollection(){
   const albumGroups=groupArtistAlbums(artistCard?.albums),albumSection=(title,albums)=>albums.length?`<section class="artist-albums-section"><div class="collection-section-head"><h3>${title}</h3></div><div class="artist-albums">${albums.map(album=>{const albumCover=album.image_url||(album.cover_track_id?`/api/v1/tracks/${album.cover_track_id}/cover`:'');return `<button class="artist-album-card" data-id="${album.id||''}" data-album="${escapeHtml(album.name)}"><span class="artist-album-cover" ${albumCover?`style="background-image:url('${albumCover}')"`:''}>${albumCover?'':'♫'}</span><span class="artist-album-name">${escapeHtml(album.name)}</span><small>${artistAlbumMeta(album)}</small></button>`;}).join('')}</div></section>`:'',artistAlbums=albumSection('Альбомы',albumGroups.albums)+albumSection('С участием',albumGroups.appearances);
   const heroClass=artistCard?'artist-hero':albumCard?'album-hero':'';
   const metaLine=albumCard?`<span><button class="collection-artist-link">${escapeHtml(activeArtist)}</button>${albumCard.year?` · ${albumCard.year}`:''} · ${items.length} ${items.length===1?'трек':'треков'} · ${longDuration(seconds)}</span>`:`<span>${escapeHtml(subtitle)} · ${longDuration(seconds)}${cardMeta?` · ${escapeHtml(cardMeta)}`:''}</span>`;
-  const header=`<section class="collection-hero ${heroClass}"><button class="collection-back">‹</button><div class="collection-cover" ${cover?`style="background-image:url('${cover}')"`:''}>${cover?'':'♫'}</div><div class="collection-info"><small>${kind}</small><h2>${escapeHtml(activeAlbum||activeArtist)}</h2>${metaLine}${albumCard?.bio?`<p class="artist-bio">${escapeHtml(albumCard.bio)}</p>`:''}${artistCard?.bio?`<p class="artist-bio">${escapeHtml(artistCard.bio)}</p>`:''}<div><button class="primary collection-play">▶ Слушать</button><button class="secondary collection-shuffle">Перемешать</button>${activeAlbum&&albumCard?.can_edit?'<button class="secondary collection-edit">✎ Редактировать</button>':artistCard&&sessionUser?.is_admin?'<button class="secondary artist-edit">✎ Карточка</button>':''}</div></div></section>${artistCard?`<div class="collection-section-head"><h3>${artistTracks.primaryCount?'Популярные треки':'С участием исполнителя'}</h3></div>`:albumCard?'<div class="collection-section-head"><h3>Треки</h3></div>':''}`;
+  const header=`<section class="collection-hero ${heroClass}"><button type="button" class="collection-back" aria-label="Назад" title="Назад"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"/></svg></button><div class="collection-cover" ${cover?`style="background-image:url('${cover}')"`:''}>${cover?'':'♫'}</div><div class="collection-info"><small>${kind}</small><h2>${escapeHtml(activeAlbum||activeArtist)}</h2>${metaLine}${albumCard?.bio?`<p class="artist-bio">${escapeHtml(albumCard.bio)}</p>`:''}${artistCard?.bio?`<p class="artist-bio">${escapeHtml(artistCard.bio)}</p>`:''}<div><button class="primary collection-play">▶ Слушать</button><button class="secondary collection-shuffle">Перемешать</button>${activeAlbum&&albumCard?.can_edit?'<button class="secondary collection-edit">✎ Редактировать</button>':artistCard&&sessionUser?.is_admin?'<button class="secondary artist-edit">✎ Карточка</button>':''}</div></div></section>${artistCard?`<div class="collection-section-head"><h3>${artistTracks.primaryCount?'Популярные треки':'С участием исполнителя'}</h3></div>`:albumCard?'<div class="collection-section-head"><h3>Треки</h3></div>':''}`;
   renderTracks(items,'В этой коллекции нет треков.',header);const root=document.querySelector('#catalog-content');
   if(artistCard&&artistTracks.primaryCount&&artistTracks.featuredCount){const tracks=root.querySelector('#tracks'),section=document.createElement('div');section.className='collection-section-head artist-featured-head';section.innerHTML='<h3>С участием исполнителя</h3>';tracks.insertBefore(section,tracks.querySelectorAll('.track')[artistTracks.primaryCount]);}
   if(artistCard&&!artistTracks.featuredCount&&items.length>5){const tracks=root.querySelector('#tracks'),more=document.createElement('button');tracks.classList.add('artist-tracks-collapsed');more.className='secondary artist-show-all';more.textContent=`Все треки · ${items.length}`;more.onclick=()=>{tracks.classList.remove('artist-tracks-collapsed');more.remove();};root.append(more);}

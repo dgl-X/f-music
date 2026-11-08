@@ -121,9 +121,10 @@ CREATE TABLE IF NOT EXISTS connect_devices (
 CREATE INDEX IF NOT EXISTS connect_devices_user_seen ON connect_devices(user_id,last_seen_at DESC);
 CREATE TABLE IF NOT EXISTS connect_preferences (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  enabled BOOLEAN NOT NULL DEFAULT true,
+  enabled BOOLEAN NOT NULL DEFAULT false,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE connect_preferences ALTER COLUMN enabled SET DEFAULT false;
 CREATE TABLE IF NOT EXISTS connect_state (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   active_device_id TEXT,

@@ -83,7 +83,7 @@ test('event authorization binds device, session, account, expiry and personal sw
   const calls=[];const db={prepare(sql){return{async get(...params){calls.push({sql,params});return{id:deviceId};}};}};
   const service=createConnectService({db,enabled:true});assert.equal(await service.authorizeEvents(access),true);
   assert.deepEqual(calls[0].params,[deviceId,1,10]);
-  for(const pattern of [/s.user_id=d.user_id/,/d.user_id=\?/,/d.revoked_at IS NULL/,/s.id=\?/,/s.expires_at>CURRENT_TIMESTAMP/,/COALESCE\(p.enabled,TRUE\)=TRUE/])assert.match(calls[0].sql,pattern);
+  for(const pattern of [/s.user_id=d.user_id/,/d.user_id=\?/,/d.revoked_at IS NULL/,/s.id=\?/,/s.expires_at>CURRENT_TIMESTAMP/,/COALESCE\(p.enabled,FALSE\)=TRUE/])assert.match(calls[0].sql,pattern);
   assert.equal(await service.authorizeEvents({...access,sessionId:null}),false);
   assert.equal(await createConnectService({db,enabled:false}).authorizeEvents(access),false);assert.equal(calls.length,1);
 });

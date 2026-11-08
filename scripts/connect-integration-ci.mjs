@@ -51,8 +51,10 @@ try{
   await startApi();
   const setup=await fetch(`${origin}/api/v1/setup`,{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({username,display_name:'Connect Integration',password,library_name:'Connect Integration',recognition_enabled:false})});
   assert.equal(setup.status,201,await setup.text());
-  await run(process.execPath,['scripts/connect-smoke.mjs'],{CONNECT_TEST_ORIGIN:origin,CONNECT_TEST_USERNAME:username,CONNECT_TEST_PASSWORD:password});
   const first=await request('/login',null,'POST',{username,password});assert.equal(first.status,200);
+  assert.equal((await request('/connect/status',first.cookie)).data.enabled,false);
+  assert.equal((await request('/connect/settings',first.cookie,'PUT',{enabled:true})).status,200);
+  await run(process.execPath,['scripts/connect-smoke.mjs'],{CONNECT_TEST_ORIGIN:origin,CONNECT_TEST_USERNAME:username,CONNECT_TEST_PASSWORD:password});
   const faults=new pg.Pool({connectionString:databaseUrl});
   const source='connect_fault_source',target='connect_fault_target';
   try{
@@ -70,6 +72,25 @@ try{
     const resumed=await request('/connect/state',first.cookie,'PUT',{device_id:target,track_id:'fault-track',playing:false});
     assert.equal(resumed.status,200);assert.ok(resumed.data.playback_epoch>original.data.playback_epoch);
     console.log('Connect faults: expired transfer ACK, offline owner release and new epoch OK');
+    // A prepared target must become controllable even when the old player vanished.
+    assert.equal((await request('/connect/devices',first.cookie,'POST',{id:source,name:'Recovered target',client_type:'web',capabilities:{playback:true,playback_ready:true,transfer_prepare:true}})).status,200);
+    const back=await request('/connect/transfer',first.cookie,'POST',{source_device_id:target,target_device_id:source,state:{...resumed.data,playing:true}});
+    assert.equal(back.status,202);
+    const queued=await request(`/connect/commands?device_id=${source}&after=0`,first.cookie);
+    const preparation=queued.data.items.find(item=>item.action==='transfer');assert.ok(preparation);
+    const prepared=await request(`/connect/commands/${preparation.id}/ack`,first.cookie,'POST',{device_id:source,success:true,result:{state:{track_id:'fault-track',queue:['fault-track'],position_seconds:12,playing:false}}});
+    assert.equal(prepared.status,200);
+    const stop=await faults.query("UPDATE connect_commands SET created_at=CURRENT_TIMESTAMP-INTERVAL '6 seconds' WHERE action='deactivate' AND status='pending' AND target_device_id=$1 RETURNING id",[target]);
+    assert.equal(stop.rows.length,1);
+    const recovered=await request(`/connect/commands?device_id=${source}&after=${preparation.id}`,first.cookie);
+    const activation=recovered.data.items.find(item=>item.action==='activate');assert.ok(activation);
+    assert.equal(activation.payload.playing,false);assert.equal(activation.payload.handoff_recovery,'source_stop_unconfirmed');
+    assert.equal((await request(`/connect/commands/${activation.id}/ack`,first.cookie,'POST',{device_id:source,success:true,result:{state:{track_id:'fault-track',position_seconds:12,playing:false}}})).status,200);
+    const late=await request(`/connect/commands/${stop.rows[0].id}/ack`,first.cookie,'POST',{device_id:target,success:true,result:{state:{track_id:'fault-track',position_seconds:13,playing:false}}});
+    assert.equal(late.status,200);assert.equal(late.data.duplicate,true);
+    assert.equal((await request(`/connect/commands?device_id=${source}&after=${activation.id}`,first.cookie)).data.items.length,0);
+    assert.equal((await request('/connect/state',first.cookie)).data.playing,false);
+    console.log('Connect handoff: missing source ACK unlocks paused target, late ACK cannot auto-start it');
   }finally{
     for(const id of [source,target])await request(`/connect/devices/${id}`,first.cookie,'DELETE');
     await faults.end();
@@ -77,6 +98,8 @@ try{
   const secondaryName='connect-secondary';
   const created=await request('/users',first.cookie,'POST',{username:secondaryName,display_name:'Connect Secondary',password});assert.equal(created.status,201);
   const second=await request('/login',null,'POST',{username:secondaryName,password});assert.equal(second.status,200);
+  assert.equal((await request('/connect/status',second.cookie)).data.enabled,false);
+  assert.equal((await request('/connect/settings',second.cookie,'PUT',{enabled:true})).status,200);
   await checkWebConnectEvents({origin,cookie:first.cookie});
   const streamDevices=['sse_primary_device','sse_secondary_device'],streams=[];
   async function subscribe(cookie,device){

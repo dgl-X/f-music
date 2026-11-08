@@ -1,3 +1,5 @@
+import { recoverConnectHandoff } from './connect-handoff-recovery.js';
+
 const DEVICE_ID = /^[a-zA-Z0-9_-]{16,96}$/;
 const CLIENT_TYPES = new Set(['web', 'android']);
 const ACTIONS = new Set(['play', 'pause', 'seek', 'next', 'previous', 'set_queue', 'set_shuffle', 'set_repeat', 'set_volume']);
@@ -75,13 +77,13 @@ export function createConnectService({ db, enabled = false, commandTtlSeconds = 
     return Boolean(await db.prepare(`SELECT d.id FROM connect_devices d JOIN sessions s ON s.user_id=d.user_id
       LEFT JOIN connect_preferences p ON p.user_id=d.user_id
       WHERE d.id=? AND d.user_id=? AND d.revoked_at IS NULL AND s.id=?
-      AND s.expires_at>CURRENT_TIMESTAMP AND COALESCE(p.enabled,TRUE)=TRUE`).get(deviceId,userId,sessionId));
+      AND s.expires_at>CURRENT_TIMESTAMP AND COALESCE(p.enabled,FALSE)=TRUE`).get(deviceId,userId,sessionId));
   }
   const settingsDto = userEnabled => ({ enabled:Boolean(enabled && userEnabled), server_enabled:Boolean(enabled), user_enabled:userEnabled });
 
   async function getSettings(userId) {
     const row=await db.prepare('SELECT enabled FROM connect_preferences WHERE user_id=?').get(userId);
-    return settingsDto(row?.enabled !== false);
+    return settingsDto(row?.enabled === true);
   }
 
   async function setSettings(userId, userEnabled) {
@@ -89,7 +91,7 @@ export function createConnectService({ db, enabled = false, commandTtlSeconds = 
     return db.transaction(async tx => {
       await tx.prepare('SELECT user_id FROM connect_state WHERE user_id=? FOR UPDATE').get(userId);
       const previous=await tx.prepare('SELECT enabled FROM connect_preferences WHERE user_id=?').get(userId);
-      if((previous?.enabled !== false) === userEnabled)return { status:'ok', settings:settingsDto(userEnabled) };
+      if((previous?.enabled === true) === userEnabled)return { status:'ok', settings:settingsDto(userEnabled) };
       const pending=await tx.prepare(`SELECT id FROM connect_commands WHERE user_id=? AND status='pending' AND expires_at>CURRENT_TIMESTAMP
         AND (action='transfer' OR action='activate' OR (action='deactivate' AND payload_json->>'activate_device_id' IS NOT NULL)) LIMIT 1`).get(userId);
       if(pending)return { status:'transfer_pending' };
@@ -212,6 +214,7 @@ export function createConnectService({ db, enabled = false, commandTtlSeconds = 
     if(!await ownDevice(db,userId,deviceId))return null;
     await db.prepare('UPDATE connect_devices SET last_seen_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').run(deviceId,userId);
     if(await releaseOfflineActiveDevice(userId))changed(userId);
+    if(await recoverConnectHandoff(db,userId,deviceId,commandTtlSeconds))changed(userId);
     const rows=await db.prepare(`SELECT id,source_device_id,action,payload_json,created_at FROM connect_commands
       WHERE user_id=? AND target_device_id=? AND status='pending' AND expires_at>CURRENT_TIMESTAMP AND id>? ORDER BY id LIMIT 1`).all(userId,deviceId,Math.max(0,Number(after)||0));
     return rows.map(row=>({id:Number(row.id),source_device_id:row.source_device_id,action:row.action,payload:parseJson(row.payload_json,{}),created_at:row.created_at}));

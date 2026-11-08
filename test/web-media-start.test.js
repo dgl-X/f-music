@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
-import { ShuffleNavigator } from '../public/shuffle-navigator.js';
-import { AudioMemoryCache } from '../public/audio-cache.js';
+import { ShuffleNavigator, nextPlayableIndex } from '../public/shuffle-navigator.js';
+import { AudioMemoryCache, audioRecoveryDecision } from '../public/audio-cache.js';
+import { MediaStallGuard } from '../public/media-stall-guard.js';
 import { remotePlaybackActive } from '../public/connect-client.js';
 import { connectStatusLabel } from '../public/connect-status.js';
 import { PlaybackRequestGate, mediaPlaybackLabel } from '../public/media-playback-client.js';
@@ -27,7 +28,7 @@ function fixture({portal=false}={}){
   };
   const code=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'');
   const context=vm.createContext({document:{body:{classList:{add(){}}},querySelector:node,querySelectorAll:()=>[]},location:{search:portal?'?android_settings=1':''},settingsPortalMode,settingsPortalView,window:{addEventListener(){}},navigator:{},localStorage:{getItem(){return null;},setItem(){}},URL,AbortController,setTimeout,clearTimeout,setInterval,clearInterval,console,
-    ShuffleNavigator,AudioMemoryCache,PlaybackRequestGate,remotePlaybackActive,connectStatusLabel,mediaPlaybackLabel,
+    ShuffleNavigator,nextPlayableIndex,AudioMemoryCache,audioRecoveryDecision,MediaStallGuard,PlaybackRequestGate,remotePlaybackActive,connectStatusLabel,mediaPlaybackLabel,
     fetch:async()=>({ok:true,status:200,json:async()=>({})}),
   });
   vm.runInContext(code.slice(0,code.lastIndexOf('\nstart().catch'))+`
@@ -41,6 +42,7 @@ function fixture({portal=false}={}){
       settingsSave(){originalScheduleStateSave();return stateSaveTimer;},
       settingsSectionBlocked(section){syncBrowserRoute=()=>{};openSettingsSection(section);return settingsSection;},
       sourceError(){return tryCompatibleSource(queue[currentIndex],document.querySelector('#player'));},
+      stall:checkWebMediaStall,
       remote(){connectClient={enabled:true,deviceId:'web'};applyConnectState({active_device_id:'remote',playing:true,track_id:''});},
       state(){return{queue,currentIndex,preparing:webMediaPreparing};}
     };
@@ -55,6 +57,37 @@ test('real WEB orchestration in Android settings never creates a Connect client 
 });
 const tracks=[{id:'first',title:'First'},{id:'second',title:'Second'}];
 const ready=track=>({variant:'original',cache_key:track.id+':original',stream_url:'/api/v1/tracks/'+track.id+'/stream?quality=original&variant=original'});
+
+test('real WEB orchestration leaves a silent remote source and starts the next local track',async()=>{
+  const h=fixture();
+  h.configure([{id:'remote:stuck',remote:true,title:'Remote'},tracks[1]],async track=>ready(track));
+  await h.play(0);
+  for(let now=0;now<=45000;now+=1000)h.stall(now);
+  await new Promise(resolve=>setTimeout(resolve,300));
+  assert.equal(h.state().currentIndex,1);
+  assert.equal(h.player.paused,false);
+  assert.match(h.player.src,/second\/stream/);
+});
+
+test('real WEB orchestration never skips paused remote audio or local audio on a waiting timer',async()=>{
+  for(const remote of [true,false]){
+    const h=fixture();h.configure([{...tracks[0],remote},tracks[1]],async track=>ready(track));await h.play(0);
+    if(remote)h.player.pause();
+    for(let now=0;now<=90000;now+=1000)h.stall(now);
+    await new Promise(resolve=>setTimeout(resolve,300));
+    assert.equal(h.state().currentIndex,0);
+  }
+});
+
+test('Connect handoff cancels a pending automatic skip after a remote stall',async()=>{
+  const h=fixture();h.configure([{id:'remote:stuck',remote:true},tracks[1]],async track=>ready(track));
+  await h.play(0);
+  for(let now=0;now<=45000;now+=1000)h.stall(now);
+  h.remote();
+  await new Promise(resolve=>setTimeout(resolve,300));
+  assert.equal(h.state().currentIndex,0);
+  assert.equal(h.plays.length,1);
+});
 
 test('late preparation never starts the previous song or rebuilds the queue',async()=>{
   const h=fixture(),completions=new Map();

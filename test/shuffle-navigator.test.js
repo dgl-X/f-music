@@ -66,3 +66,24 @@ test('automatic end does not wrap but manual next may wrap', () => {
 test('queue stops when no other track is playable', () => {
   assert.equal(nextPlayableIndex(4, 1, 1, () => false, true), -1);
 });
+
+test('Connect queue without shuffle order generates one instead of restoring sequential playback', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const navigator = new ShuffleNavigator(() => 0);
+  navigator.restore(ids, 'a', {playback_history: ['e']});
+  assert.notDeepEqual(navigator.order, [0, 1, 2, 3, 4]);
+  assert.equal(navigator.order[0], 0);
+  assert.deepEqual([...navigator.order].sort(), [0, 1, 2, 3, 4]);
+  const next = navigator.next(5, 0, () => true, false);
+  assert.notEqual(next, 1);
+  assert.equal(navigator.previous(5, next), 0);
+});
+
+test('Connect queue with empty or entirely obsolete shuffle order generates a fresh permutation', () => {
+  for (const shuffle_order of [[], ['removed']]) {
+    const navigator = new ShuffleNavigator(() => 0);
+    navigator.restore(['a', 'b', 'c', 'd'], 'b', {shuffle_order});
+    assert.equal(navigator.order[0], 1);
+    assert.deepEqual([...navigator.order].sort(), [0, 1, 2, 3]);
+  }
+});

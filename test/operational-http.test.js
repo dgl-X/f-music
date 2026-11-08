@@ -39,6 +39,43 @@ test('Zabbix metrics reject an invalid bearer without reading metrics', async ()
   assert.equal(touched, false);
 });
 
+test('Zabbix metrics reject a multibyte bearer without throwing or reading metrics', async () => {
+  let reads = 0;
+  const { controller, responses } = harness({
+    observability:{ async metrics() { reads++; } },
+  });
+  const supplied = 'métrics-secret';
+  assert.equal(supplied.length, 'metrics-secret'.length);
+  assert.notEqual(Buffer.byteLength(supplied), Buffer.byteLength('metrics-secret'));
+  await controller.handlePublic({ method:'GET', headers:{ authorization:`Bearer ${supplied}` } }, {}, new URL('https://music.test/api/metrics/zabbix'));
+  assert.equal(responses[0].status, 401);
+  assert.equal(reads, 0);
+});
+
+test('Zabbix metrics require a configured token and return only the public metrics projection', async () => {
+  const metrics = {
+    status:'ok', worker:{ age_seconds:1 }, queues:{}, summary:{}, federation:{},
+    api:{ uptime_seconds:10, errors_5xx:0, memory_rss_bytes:1024, internal:'hidden' },
+    internal:'hidden',
+  };
+  let reads = 0;
+  const observability = { async metrics() { reads++; return metrics; } };
+  for (const token of ['', undefined]) {
+    const { controller, responses } = harness({ observability, controller:{ metricsToken:token } });
+    await controller.handlePublic({ method:'GET', headers:{ authorization:'Bearer metrics-secret' } }, {}, new URL('https://music.test/api/metrics/zabbix'));
+    assert.equal(responses[0].status, 401);
+  }
+  assert.equal(reads, 0);
+  const { controller, responses } = harness({ observability });
+  await controller.handlePublic({ method:'GET', headers:{ authorization:'Bearer metrics-secret' } }, {}, new URL('https://music.test/api/metrics/zabbix'));
+  assert.equal(reads, 1);
+  assert.deepEqual(responses[0], { status:200, value:{
+    status:metrics.status, worker:metrics.worker, queues:metrics.queues,
+    summary:metrics.summary, federation:metrics.federation,
+    api:{ uptime_seconds:10, errors_5xx:0, memory_rss_bytes:1024 },
+  } });
+});
+
 test('setup status keeps worker readiness and public version fields', async () => {
   const rows = [{ count:0 }, { value:'Дом' }, { age_seconds:12 }];
   const db = { prepare() { return { async get() { return rows.shift(); } }; } };

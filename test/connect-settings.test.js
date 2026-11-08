@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createConnectService } from '../src/connect-service.js';
 
-test('personal Connect defaults on, is isolated by account, and respects the global gate',async()=>{
-  const db={prepare(){return{async get(id){return id===1?{enabled:false}:undefined;}};}};
+test('personal Connect defaults off, preserves explicit opt-in, and respects the global gate',async()=>{
+  const db={prepare(){return{async get(id){return id===1?{enabled:false}:id===3?{enabled:true}:undefined;}};}};
   const service=createConnectService({db,enabled:true});
   assert.deepEqual(await service.getSettings(1),{enabled:false,server_enabled:true,user_enabled:false});
-  assert.equal((await service.getSettings(2)).enabled,true);
-  assert.deepEqual(await createConnectService({db,enabled:false}).getSettings(2),{enabled:false,server_enabled:false,user_enabled:true});
+  assert.equal((await service.getSettings(2)).enabled,false);
+  assert.equal((await service.getSettings(3)).enabled,true);
+  assert.deepEqual(await createConnectService({db,enabled:false}).getSettings(3),{enabled:false,server_enabled:false,user_enabled:true});
 });
 
 test('turning off cancels only this account commands without sending pause or play',async()=>{

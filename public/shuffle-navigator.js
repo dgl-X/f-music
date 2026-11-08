@@ -37,6 +37,11 @@ export class ShuffleNavigator {
     const positions=new Map(ids.map((id,index)=>[id,index]));
     const supplied=Array.isArray(snapshot.shuffle_order)?snapshot.shuffle_order:[];
     const indexes=[...new Set(supplied.filter(id=>positions.has(id)).map(id=>positions.get(id)))];
+    if (!indexes.length) {
+      this.reset(ids.length, positions.get(currentId) ?? -1);
+      this.history=(Array.isArray(snapshot.playback_history)?snapshot.playback_history:[]).filter(id=>positions.has(id)).map(id=>positions.get(id));
+      return;
+    }
     const seen=new Set(indexes);
     for(let i=0;i<ids.length;i++)if(!seen.has(i)){seen.add(i);indexes.push(i);}
     this.order=indexes;this.size=ids.length;this.position=indexes.indexOf(positions.get(currentId));

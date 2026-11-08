@@ -114,5 +114,27 @@ try{
       console.log(`WEB ${name}: client resolution, pinned variant and real HTTP Range OK`);
     }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   }
+  // Removing a peer must only remove its remote catalog, never completed imports.
+  const importedTracks=await db.prepare('SELECT id,storage_key,sha256 FROM tracks ORDER BY id').all();
+  assert.equal(importedTracks.length,2);
+  await db.prepare('DELETE FROM federation_peers WHERE node_id=?').run(nodeId);
+  assert.equal(Number((await db.prepare('SELECT count(*) count FROM federation_remote_tracks WHERE origin_node_id=?').get(nodeId)).count),0);
+  const localServer=createServer((req,res)=>{
+    const track=importedTracks.find(item=>req.url===`/tracks/${item.id}`);
+    if(!track){res.writeHead(404);res.end();return;}
+    serveStoredMedia(req,res,{storageDir:root,storageKey:track.storage_key,mimeType:'audio/flac'});
+  });
+  await new Promise(resolve=>localServer.listen(0,'127.0.0.1',resolve));
+  try{
+    for(const track of importedTracks){
+      assert.ok(await db.prepare('SELECT id FROM tracks WHERE id=?').get(track.id));
+      assert.equal(Number((await db.prepare('SELECT count(*) count FROM track_likes WHERE user_id=? AND track_id=?').get(owner,track.id)).count),1);
+      assert.equal(await sha256File(path.join(root,track.storage_key)),track.sha256);
+      const response=await fetch(`http://127.0.0.1:${localServer.address().port}/tracks/${track.id}`,{headers:{Range:'bytes=0-1023'}});
+      assert.equal(response.status,206);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()),fs.readFileSync(path.join(root,track.storage_key)).subarray(0,1024));
+    }
+    console.log('Removed peer: local imports, likes, source SHA and HTTP Range remain independent: OK');
+  }finally{localServer.closeAllConnections();await new Promise(resolve=>localServer.close(resolve));}
   assert.equal(await sha256File(original),originalHash);
 }finally{await db?.close();fs.rmSync(root,{recursive:true,force:true});}

@@ -94,3 +94,21 @@ test('diagnostic report HTTP routes keep submission available and administration
   assert.equal(admin.responses[1].status,404);
   assert.equal(await admin.controller.handle({method:'GET'},{},new URL('http://local/api/tracks'),{id:1,is_admin:1}),false);
 });
+
+test('remote diagnostic context retains bounded local scalars without raw queue or secrets', () => {
+  const result = normalizeDiagnosticReport({description:'test',details:{
+    playback_scope:'connect_remote',
+    queue:{count:4,shuffle:true},
+    local_player:{state:1,playing:false,position_ms:0,token:'secret'},
+    local_queue:{source:'x'.repeat(200),count:2300,index:19,repeat:0,shuffle:false,ids:['private'],cookie:'secret'},
+  }});
+  const details = JSON.parse(result.detailsJson);
+  assert.equal(details.playback_scope, 'connect_remote');
+  assert.deepEqual(details.queue, {count:4,shuffle:true});
+  assert.deepEqual(details.local_player, {playing:false,state:1,position_ms:0});
+  assert.deepEqual(details.local_queue, {shuffle:false,count:2300,index:19,repeat:0,source:'x'.repeat(160)});
+  assert.equal(JSON.stringify(details).includes('secret'), false);
+  assert.equal(JSON.stringify(details).includes('private'), false);
+  const invalid = normalizeDiagnosticReport({description:'test',details:{playback_scope:'arbitrary'}});
+  assert.equal(JSON.parse(invalid.detailsJson).playback_scope, undefined);
+});

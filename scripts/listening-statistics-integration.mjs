@@ -99,6 +99,8 @@ try{
   const anotherLogin=await request('/login',null,'POST',{username:'statistics-admin',password});
   assert.equal((await send({...counter,elapsed_ms:40000},anotherLogin.cookie)).data.error_code,'statistics_conflict');
   const receiver='statistics_executor_device',controller='statistics_controller_device';
+  assert.equal((await request('/connect/settings',admin.cookie)).data.enabled,false);
+  assert.equal((await request('/connect/settings',admin.cookie,'PUT',{enabled:true})).status,200);
   for(const id of [receiver,controller])assert.equal((await request('/connect/devices',admin.cookie,'POST',{id,name:'Statistics test',client_type:'web',capabilities:{playback:true}})).status,200);
   assert.equal((await request('/connect/state',admin.cookie,'PUT',{device_id:receiver,track_id:ids[0],queue:[ids[0]],playing:true})).status,200);
   assert.equal((await send({...counter,elapsed_ms:40000,device_id:controller})).data.error_code,'statistics_not_executor');
