@@ -1,5 +1,8 @@
 const topLevelRoutes = new Map([
+  ['overview', 'overview'],
   ['liked', 'liked'],
+  ['wave', 'wave'],
+  ['discovery', 'discovery'],
   ['recommendations', 'recommendations'],
   ['search', 'search'],
   ['tracks', 'tracks'],
@@ -10,14 +13,14 @@ const topLevelRoutes = new Map([
   ['upload', 'upload'],
   ['settings', 'settings'],
 ]);
-const settingsSections = new Set(['library', 'statistics', 'listening', 'usage', 'users', 'registration', 'federation', 'recognition', 'openvk', 'reports', 'duplicates', 'password', 'connect']);
+const settingsSections = new Set(['library', 'statistics', 'listening', 'usage', 'users', 'registration', 'federation', 'recognition', 'media-features', 'openvk', 'reports', 'duplicates', 'password', 'connect']);
 
 const positiveInteger = value => {
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : 0;
 };
 
-export function parseWebRoute(pathname = '/', search = '') {
+export function parseWebRoute(pathname = '/', search = '', homeView = 'liked') {
   const parts = String(pathname).split('/').filter(Boolean).map(part => {
     try { return decodeURIComponent(part); } catch { return ''; }
   });
@@ -33,7 +36,7 @@ export function parseWebRoute(pathname = '/', search = '') {
     kind: ['tracks', 'albums', 'artists'].includes(query.get('kind')) ? query.get('kind') : 'tracks',
     canonical: true,
   };
-  if (!parts.length) { route.canonical = false; return route; }
+  if (!parts.length) { route.view = topLevelRoutes.has(homeView) ? homeView : 'liked'; route.canonical = false; return route; }
   if (parts.length === 1 && topLevelRoutes.has(parts[0])) { route.view = topLevelRoutes.get(parts[0]); return route; }
   if (parts.length === 2 && parts[0] === 'settings' && parts[1] === 'recognition-queue') { route.view = 'recognition'; return route; }
   if (parts.length === 2 && parts[0] === 'settings' && settingsSections.has(parts[1])) { route.view = 'settings'; route.settingsSection = parts[1]; return route; }

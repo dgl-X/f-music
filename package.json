@@ -1,6 +1,6 @@
 {
   "name": "family-music",
-  "version": "0.1.42",
+  "version": "0.1.43",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -22,7 +22,8 @@
     "test:statistics:integration": "node scripts/listening-statistics-integration.mjs",
     "import:openvk:dry": "node scripts/import-openvk.js --dry-run",
     "import:openvk": "node scripts/import-openvk.js --skip-export",
-    "migrate:postgres": "node scripts/migrate-sqlite-to-postgres.js"
+    "migrate:postgres": "node scripts/migrate-sqlite-to-postgres.js",
+    "test:wave:connect": "node scripts/wave-connect-integration.mjs"
   },
   "dependencies": {
     "pg": "^8.16.3"

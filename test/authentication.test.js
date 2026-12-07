@@ -123,3 +123,21 @@ test('initial setup and password changes share strict validation',()=>{
   assert.match(validateNewPassword('short').error,/пароль/i);
   assert.match(validateNewPassword('x'.repeat(257)).error,/пароль/i);
 });
+
+test('native JSON re-login accepts a stale cookie while cross-origin writes stay blocked', () => {
+  const login = request({cookie:'music_session=stale'});
+  delete login.headers.origin;
+  login.headers['content-type'] = 'application/json; charset=utf-8';
+  assert.equal(hasValidSessionOrigin(login, '/api/login'), true);
+  assert.equal(hasValidSessionOrigin(login, '/api/logout'), false);
+  login.headers['sec-fetch-site'] = 'cross-site';
+  assert.equal(hasValidSessionOrigin(login, '/api/login'), false);
+  delete login.headers['sec-fetch-site'];
+  login.headers.origin = 'https://elsewhere.example';
+  assert.equal(hasValidSessionOrigin(login, '/api/login'), false);
+  login.headers.origin = 'https://music.example';
+  assert.equal(hasValidSessionOrigin(login, '/api/login'), true);
+  delete login.headers.origin;
+  login.headers['content-type'] = 'text/plain';
+  assert.equal(hasValidSessionOrigin(login, '/api/login'), false);
+});

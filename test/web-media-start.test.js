@@ -1,3 +1,7 @@
+import { formatTrackTitle } from '../public/track-title.js';
+import { webConnectPlaybackStatus, waitForPlayback } from '../public/connect-playback.js';
+import { WaveClient } from '../public/wave-client.js';
+import { HOME_VIEWS, homeView, homeViewKey } from '../public/home-view.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -12,10 +16,10 @@ import { settingsPortalMode, settingsPortalView } from '../public/settings-porta
 
 // Exercise the real app orchestration with a minimal audio element, without
 // bootstrapping authentication or claiming a full browser/device field test.
-function fixture({portal=false}={}){
-  const nodes=new Map(),plays=[],assigned=[];
+function fixture({portal=false,autoReady=false}={}){
+  const nodes=new Map(),plays=[],assigned=[],storage=new Map();
   const player={paused:true,duration:200,currentTime:0,readyState:0,listeners:[],
-    pause(){this.paused=true;},load(){this.readyState=0;},
+    pause(){this.paused=true;},load(){this.readyState=autoReady?3:0;},
     play(){plays.push(this.src);this.paused=false;return Promise.resolve();},
     removeAttribute(){this._src='';},getAttribute(){return this._src||null;},
     addEventListener(name,callback){this.listeners.push({name,callback});},
@@ -23,12 +27,12 @@ function fixture({portal=false}={}){
   };
   const node=id=>{
     if(id==='#player')return player;
-    if(!nodes.has(id))nodes.set(id,{style:{},classList:{add(){},remove(){},toggle(){}},textContent:'',value:''});
+    if(!nodes.has(id))nodes.set(id,{style:{},classList:{add(){},remove(){},toggle(){}},textContent:'',value:'',removeAttribute(){},setAttribute(){}});
     return nodes.get(id);
   };
-  const code=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'');
-  const context=vm.createContext({document:{body:{classList:{add(){}}},querySelector:node,querySelectorAll:()=>[]},location:{search:portal?'?android_settings=1':''},settingsPortalMode,settingsPortalView,window:{addEventListener(){}},navigator:{},localStorage:{getItem(){return null;},setItem(){}},URL,AbortController,setTimeout,clearTimeout,setInterval,clearInterval,console,
-    ShuffleNavigator,nextPlayableIndex,AudioMemoryCache,audioRecoveryDecision,MediaStallGuard,PlaybackRequestGate,remotePlaybackActive,connectStatusLabel,mediaPlaybackLabel,
+  const code=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('const api =', 'let api =');
+  const context=vm.createContext({document:{documentElement:{dataset:{}},body:{classList:{add(){}}},querySelector:node,querySelectorAll:()=>[],addEventListener(){}},matchMedia:()=>({matches:false,addEventListener(){}}),location:{search:portal?'?android_settings=1':''},settingsPortalMode,settingsPortalView,window:{addEventListener(){}},navigator:{},localStorage:{getItem(key){return storage.get(key)||null;},setItem(key,value){storage.set(key,value);},removeItem(key){storage.delete(key);}},URL,AbortController,setTimeout:(fn,ms)=>{const timer=setTimeout(fn,ms);if(ms===35000)timer.unref();return timer;},clearTimeout,setInterval,clearInterval,console,
+    formatTrackTitle,webConnectPlaybackStatus,waitForPlayback,WaveClient,HOME_VIEWS,homeView,homeViewKey,ShuffleNavigator,nextPlayableIndex,AudioMemoryCache,audioRecoveryDecision,MediaStallGuard,PlaybackRequestGate,remotePlaybackActive,connectStatusLabel,mediaPlaybackLabel,
     fetch:async()=>({ok:true,status:200,json:async()=>({})}),
   });
   vm.runInContext(code.slice(0,code.lastIndexOf('\nstart().catch'))+`
@@ -38,6 +42,13 @@ function fixture({portal=false}={}){
     globalThis.harness={
       configure(tracks,resolve,rejectCodec=()=>false){queue=tracks;mediaPlaybackClient={resolve,rejectCodec};},
       play:playTrack,toggle:toggleLocalPlayback,
+      connect(apiImpl,state={active_device_id:'remote',playback_epoch:2}){sessionUser={id:1};api=apiImpl;connectClient={enabled:true,deviceId:'web',updateState:async()=>{},command:async()=>{}};connectState=state;},
+      command:handleConnectCommand,snapshot:connectPlaybackState,
+      waveState(){return{mode:waveMode,session:waveClient.session,preparing:connectPreparing};},
+      remoteState:applyConnectState,
+
+      async applyWave(session,position=0){sessionUser={id:1};waveClient.session=session;return applyWaveSession(session,false,position);},
+      async failedWaveRestore(){sessionUser={id:1};localStorage.setItem(waveStorageKey(),JSON.stringify({id:'saved',track_id:'first',position:80}));waveClient.restore=async()=>{throw new Error('offline');};return {restored:await restoreWavePlayer(),waveMode};},
       async settingsIsolation(){await setupConnect();setupListeningTracker();await restorePlayer();return{connectClient,listeningTracker,playerRestored};},
       settingsSave(){originalScheduleStateSave();return stateSaveTimer;},
       settingsSectionBlocked(section){syncBrowserRoute=()=>{};openSettingsSection(section);return settingsSection;},
@@ -47,7 +58,7 @@ function fixture({portal=false}={}){
       state(){return{queue,currentIndex,preparing:webMediaPreparing};}
     };
   `,context);
-  return{...context.harness,player,plays,assigned,nodes};
+  return{...context.harness,player,plays,assigned,nodes,storage};
 }
 test('real WEB orchestration in Android settings never creates a Connect client or listening collector',async()=>{
   const h=fixture({portal:true}),result=await h.settingsIsolation();
@@ -134,4 +145,42 @@ test('a browser decoder failure switches only that song to compatible AAC withou
   assert.equal(h.plays.length,2);assert.match(h.plays[1],/quality=aac_192/);
   assert.equal(h.state().queue,tracks);assert.equal(rejected,1);
   assert.equal(h.sourceError(),false);
+});
+
+test('Wave never saves the previous audio position against a new track',async()=>{
+  const h=fixture();h.configure(tracks,async track=>ready(track));h.player.currentTime=99;
+  await h.applyWave({id:'wave',current:tracks[1],next:[]},0);
+  assert.equal(JSON.parse(h.storage.get('music-wave:1')).position,0);
+  assert.equal(JSON.parse(h.storage.get('music-wave:1')).track_id,'second');
+});
+test('A failed Wave restore leaves normal playback available',async()=>{
+  const h=fixture(),result=await h.failedWaveRestore();
+  assert.equal(result.restored,false);assert.equal(result.waveMode,false);
+});
+
+const waveId='11111111-1111-4111-8111-111111111111';
+test('WEB accepts the same Wave cursor paused, preserves position and waits for activation',async()=>{
+  const h=fixture({autoReady:true}),calls=[];
+  h.configure(tracks,async track=>ready(track));
+  h.connect(async path=>{calls.push(path);return{session:{id:waveId,revision:5,current:tracks[0],next:[tracks[1]]}};});
+  const result=await h.command({action:'transfer',payload:{wave_session_id:waveId,track_id:'first',queue:['first','second'],position_seconds:51,playing:true,transfer_prepare:true}});
+  assert.equal(result.success,true);assert.equal(h.player.paused,true);assert.equal(h.player.currentTime,51);
+  assert.equal(result.result.state.wave_session_id,waveId);
+  assert.equal(h.waveState().session.revision,5);assert.equal(calls.filter(path=>path.includes('/wave/sessions/')).length,1);assert.match(calls[0],/wave\/sessions/);
+  await h.command({action:'activate',payload:{playing:true,position_seconds:53}});
+  assert.equal(h.player.paused,false);assert.equal(h.player.currentTime,53);
+});
+test('WEB refuses a changed Wave cursor before replacing the current queue',async()=>{
+  const h=fixture({autoReady:true});h.configure(tracks,async track=>ready(track));
+  h.connect(async()=>({session:{id:waveId,current:tracks[1],next:[]}}));
+  await assert.rejects(h.command({action:'transfer',payload:{wave_session_id:waveId,track_id:'first',queue:['first']}}),/переключилась/);
+  assert.equal(h.plays.length,0);assert.equal(h.state().queue.length,2);assert.equal(h.waveState().mode,false);
+});
+test('WEB source detaches its Wave cursor after Connect selects another renderer',async()=>{
+  const h=fixture({autoReady:true});h.configure(tracks,async track=>ready(track));
+  await h.applyWave({id:waveId,revision:1,current:tracks[0],next:[tracks[1]]},24);
+  h.connect(async()=>({}),{active_device_id:'web',playback_epoch:1});
+  h.player.paused=false;
+  h.remoteState({active_device_id:'other',wave_session_id:waveId,track_id:'first',playing:true});
+  assert.equal(h.player.paused,true);assert.equal(h.waveState().mode,false);assert.equal(h.waveState().session,null);
 });

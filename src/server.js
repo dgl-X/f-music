@@ -1,3 +1,6 @@
+import { createDiscoveryWave } from './discovery-wave.js';
+import { featureEnabled, handleMediaFeatureSettings } from './media-feature-settings.js';
+import { createHitmosCatalog } from './hitmos-search.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -59,6 +62,8 @@ import { createCollectionHttpController } from './collection-http.js';
 import { createDiscoveryHttpController } from './discovery-http.js';
 import { createArtistAlbumHttpController } from './artist-album-http.js';
 import { createPlaybackHttpController } from './playback-http.js';
+import { createWaveService } from './wave-service.js';
+import { createWaveHttpController } from './wave-http.js';
 import { createTrackManagementHttpController } from './track-management-http.js';
 import { createStreamingHttpController } from './streaming-http.js';
 import { createStaticFileHandler, createUserAccess, parseRequestUrl, readBytes, readJson, setBrowserSecurityHeaders } from './http-runtime.js';
@@ -140,6 +145,10 @@ const listeningStatisticsHttp=createListeningStatisticsHttp({statistics:createLi
 const accountHttp = createAccountHttpController({ db, authentication, registrationEnabled, readJson, sendJson });
 const authenticationHttp = createAuthenticationHttpController({ db, authentication, registrationEnabled, readJson, sendJson });
 const uploadHttp = createUploadHttpController({ uploads, readJson, sendJson });
+const hitmosCatalog = createHitmosCatalog();
+const discoveryWave = createDiscoveryWave({ db, hitmos:hitmosCatalog });
+const hitmosHttp = createOpenVkHttpController({ db, readJson, sendJson, source:'hitmos',
+  provider:createOpenVkProvider({ db, uploadDir, maxUploadBytes:config.maxUploadBytes, external:hitmosCatalog }) });
 const openVkHttp = createOpenVkHttpController({ db, provider:openVk, readJson, sendJson });
 const federationMedia = createFederationMediaService({
   db,
@@ -256,6 +265,7 @@ const collectionHttp = createCollectionHttpController({
   sendJson,
 });
 const discoveryHttp = createDiscoveryHttpController({
+  discoveryWave,
   catalog,
   db,
   decodeReference:decodeRemoteReference,
@@ -274,6 +284,7 @@ const artistAlbumHttp = createArtistAlbumHttpController({
   runProcess,
   sendJson,
 });
+const waveHttp = createWaveHttpController({ wave:createWaveService({ db, connectEnabled:config.connectEnabled }), readJson, sendJson });
 const playbackHttp = createPlaybackHttpController({
   db,
   decodeRemoteReference,
@@ -348,6 +359,11 @@ async function api(req, res, url, apiPrefix = '/api') {
   if (await operationalHttp.handleAdmin(req, res, url, user)) return;
   if (await listeningStatisticsHttp.handle(req,res,url,user)) return;
   if (await openVkHttp.handle(req,res,url,user)) return;
+  if (await handleMediaFeatureSettings(req,res,url,user,{db,readJson,sendJson})) return;
+  if (url.pathname.startsWith('/api/hitmos/')) {
+    if (!await featureEnabled(db,'hitmos')) return sendJson(res,404,{error:'Источник Hitmos отключён администратором'});
+    if (await hitmosHttp.handle(req,res,url,user)) return;
+  }
   if (await diagnosticReportsHttp.handle(req,res,url,user)) return;
   if (await loudnessHttp.handle(req,res,url,user)) return;
   if (await recognitionHttp.handle(req,res,url,user,apiPrefix)) return;
@@ -357,6 +373,7 @@ async function api(req, res, url, apiPrefix = '/api') {
   if (await collectionHttp.handle(req,res,url,user,apiPrefix)) return;
   if (await discoveryHttp.handle(req,res,url,user,apiPrefix)) return;
   if (await artistAlbumHttp.handle(req,res,url,user,apiPrefix)) return;
+  if (await waveHttp.handle(req,res,url,user,apiPrefix)) return;
   if (await playbackHttp.handle(req,res,url,user)) return;
   if (await trackManagementHttp.handle(req,res,url,user,apiPrefix)) return;
   if (await uploadHttp.handle(req, res, url, user)) return;
@@ -379,7 +396,7 @@ const server = http.createServer(async (req, res) => {
       error_code:'api_version_retired',
       retryable:false,
     }, { Link:'</api/v1>; rel="successor-version"' });
-    if (route && !hasValidSessionOrigin(req)) return sendJson(res, 403, { error: 'Недоверенный источник запроса' });
+    if (route && !hasValidSessionOrigin(req, route.url.pathname)) return sendJson(res, 403, { error: 'Недоверенный источник запроса' });
     if (route) {
       res.setHeader('X-API-Version', String(route.version));
       return await api(req, res, route.url, route.prefix);

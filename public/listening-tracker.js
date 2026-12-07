@@ -2,7 +2,7 @@ const LOCAL_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Best-effort client measurements, not an audio/DRM attestation mechanism. */
 export class ListeningTracker {
-  constructor({api,sample,journal=null,wallNow=()=>Date.now(),now=()=>performance.now(),uuid=()=>crypto.randomUUID(),schedule=callback=>setInterval(callback,1000),cancel=clearInterval}={}){
+  constructor({api,sample,journal=null,wallNow=()=>Date.now(),now=()=>performance.now(),uuid=()=>crypto.randomUUID(),schedule=callback=>setInterval(callback,1000),cancel=timer=>clearInterval(timer)}={}){
     Object.assign(this,{api,sample,journal,wallNow,now,uuid,schedule,cancel});
     this.running=false;this.enabled=false;this.generation=0;this.lifecycle=0;this.epoch=0;
     this.entries=new Map();this.current=null;this.previous=null;this.busy=false;this.timer=null;

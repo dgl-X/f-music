@@ -45,3 +45,30 @@ test('OpenVK preview forwards only a single valid byte range', () => {
   assert.equal(normalizeOpenVkRange('bytes=0-1,4-8'),undefined);
   assert.equal(normalizeOpenVkRange('items=0-10'),undefined);
 });
+
+test('Hitmos import stages MP3 and queues it under its own source', async () => {
+  const fs = await import('node:fs/promises');
+  const dir = await fs.mkdtemp('test/.hitmos-import-');
+  const inserts = [];
+  const db = {
+    prepare(sql) {
+      return { async get() { return null; }, async run(...args) { inserts.push([sql, args]); } };
+    },
+    async transaction(callback) { return callback(this); },
+  };
+  try {
+    const provider = createOpenVkProvider({
+      db, uploadDir: dir, maxUploadBytes: 100,
+      external: { resolve: () => ({ mediaUrl: new URL('https://dw1.hitmos.fm/42.mp3'),
+        track: { title: 'Song', artist: 'Band', album: '', genre: '' } }) },
+      fetchImpl: async () => new Response('ID3', { headers: { 'content-type': 'audio/mpeg' } }),
+    });
+    const result = await provider.importTrack({ sourceId: '42', userId: 1 });
+    assert.equal(result.status, 'queued');
+    assert.equal(await fs.readFile(dir + '/' + result.upload_id + '.part', 'utf8'), 'ID3');
+    assert.deepEqual(inserts[1][1].slice(0, 3), [result.upload_id, 'hitmos', '42']);
+    assert.match(inserts[2][0], /processing_jobs/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

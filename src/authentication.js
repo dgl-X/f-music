@@ -27,7 +27,15 @@ export function requestOriginMatches(req, allowMissing = true) {
   return origin === `${protocol}://${host}`;
 }
 
-export function hasValidSessionOrigin(req) {
+export function hasValidSessionOrigin(req, pathname) {
+  if (req.method === 'POST' && pathname === '/api/login') {
+    if (req.headers.origin !== undefined) return requestOriginMatches(req, false);
+    const fetchSite = req.headers['sec-fetch-site'];
+    const type = String(req.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase();
+    // Native clients may retain a cookie during re-login. A browser cannot send
+    // a cross-origin JSON POST without a successful CORS preflight.
+    return (fetchSite === undefined || fetchSite === 'same-origin') && type === 'application/json';
+  }
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || !parseCookies(req.headers.cookie).music_session) return true;
   return requestOriginMatches(req, false);
 }

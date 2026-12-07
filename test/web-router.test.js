@@ -38,3 +38,15 @@ test('settings sections and internal 404 survive a refresh', () => {
   assert.equal(missing.view,'not-found');
   assert.equal(webRouteForState({view:missing.view,unknownPath:missing.unknownPath}),'/missing/page');
 });
+
+test('external discoveries use a separate top-level route', () => {
+  assert.equal(parseWebRoute('/discovery').view,'discovery');
+  assert.equal(webRouteForState({ view:'discovery' }),'/discovery');
+  assert.equal(parseWebRoute('/wave').view,'wave');
+});
+
+
+test('media feature settings retain their section after refresh', () => {
+  assert.equal(parseWebRoute('/settings/media-features').settingsSection, 'media-features');
+  assert.equal(webRouteForState({view:'settings',settingsSection:'media-features'}), '/settings/media-features');
+});

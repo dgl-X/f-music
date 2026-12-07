@@ -102,7 +102,7 @@ export class ConnectClient {
   async register(ready=this.ready) {
     const generation=this.generation;
     this.ready=Boolean(ready);
-    const result=await this.api('/api/v1/connect/devices',{method:'POST',body:JSON.stringify({id:this.deviceId,name:this.deviceName,client_type:'web',capabilities:{playback:true,playback_ready:this.ready,transfer_prepare:true,seek:true,volume:true,shuffle:true,repeat:true}})});
+    const result=await this.api('/api/v1/connect/devices',{method:'POST',body:JSON.stringify({id:this.deviceId,name:this.deviceName,client_type:'web',capabilities:{playback:true,playback_ready:this.ready,transfer_prepare:true,wave_v1:true,seek:true,volume:true,shuffle:true,repeat:true}})});
     if(this.running&&generation===this.generation)this.acceptState(result.state);return result;
   }
 

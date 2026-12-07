@@ -3,6 +3,24 @@ import assert from 'node:assert/strict';
 import {ListeningTracker} from '../public/listening-tracker.js';
 const track='11111111-1111-4111-8111-111111111111';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
+
+test('default timer cancellation on pagehide and logout does not bind the tracker as a browser receiver',t=>{
+  const cancelled=[];
+  t.mock.method(globalThis,'clearInterval',function(timer){
+    // Browser timer APIs reject a ListeningTracker receiver with Illegal invocation.
+    if(this instanceof ListeningTracker)throw new TypeError('Illegal invocation');
+    cancelled.push(timer);
+  });
+  const tracker=new ListeningTracker({api:async()=>({enabled:false,generation:1}),sample:()=>null,schedule:()=>42});
+  tracker.start();
+  assert.doesNotThrow(()=>tracker.suspend());
+  assert.equal(tracker.timer,null);
+  tracker.resume();
+  assert.doesNotThrow(()=>tracker.stop());
+  assert.deepEqual(cancelled,[42,42]);
+  assert.equal(tracker.running,false);
+});
+
 async function harness(options={}){
   let clock=0,id=0;
   const state={trackId:track,positionSeconds:0,playing:true,executing:true,rate:1};

@@ -104,6 +104,37 @@ CREATE TABLE IF NOT EXISTS listening_daily (
 );
 CREATE INDEX IF NOT EXISTS listening_daily_period ON listening_daily(day,user_id);
 CREATE INDEX IF NOT EXISTS listening_daily_user_period ON listening_daily(user_id,day);
+CREATE TABLE IF NOT EXISTS track_dislikes (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(user_id,track_id)
+);
+CREATE TABLE IF NOT EXISTS discovery_dislikes (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  recording_key TEXT NOT NULL, source_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(user_id,recording_key)
+);
+CREATE TABLE IF NOT EXISTS discovery_state (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  batch_number INTEGER NOT NULL DEFAULT 0,
+  seen_json JSONB NOT NULL DEFAULT '[]',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS wave_sessions (
+  id UUID PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  source TEXT NOT NULL CHECK(source IN ('all','liked')), state_json JSONB NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS wave_sessions_user ON wave_sessions(user_id,updated_at);
+CREATE TABLE IF NOT EXISTS wave_operations (
+  session_id UUID NOT NULL REFERENCES wave_sessions(id) ON DELETE CASCADE,
+  operation_id UUID NOT NULL, action TEXT NOT NULL, expected_revision INTEGER NOT NULL,
+  result_json JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY(session_id,operation_id)
+);
 CREATE TABLE IF NOT EXISTS playback_state (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, track_id TEXT REFERENCES tracks(id) ON DELETE SET NULL, position_seconds DOUBLE PRECISION NOT NULL DEFAULT 0, queue_json TEXT NOT NULL DEFAULT '[]', shuffle INTEGER NOT NULL DEFAULT 0, repeat_mode TEXT NOT NULL DEFAULT 'off', updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS queue_source TEXT NOT NULL DEFAULT 'Очередь';
 ALTER TABLE playback_state ADD COLUMN IF NOT EXISTS remote_track_ref TEXT;

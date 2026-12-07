@@ -1,3 +1,4 @@
+import { waveSessionId } from './wave-connect.js';
 import { recoverConnectHandoff } from './connect-handoff-recovery.js';
 
 const DEVICE_ID = /^[a-zA-Z0-9_-]{16,96}$/;
@@ -53,7 +54,7 @@ export function normalizeConnectNavigation(input={},queue=[]) {
   const allowed=new Set(queue),seen=new Set();
   const order=(Array.isArray(input.shuffle_order)?input.shuffle_order:[]).filter(id=>allowed.has(id)&&!seen.has(id)&&seen.add(id));
   for(const id of queue)if(!seen.has(id)){seen.add(id);order.push(id);}
-  return{shuffle_order:order,playback_history:(Array.isArray(input.playback_history)?input.playback_history:[]).filter(id=>allowed.has(id)).slice(-10000),...(input.queue_source!=null?{queue_source:String(input.queue_source).slice(0,160)}:{})};
+  return{...(Object.hasOwn(input,'wave_session_id')?{wave_session_id:waveSessionId(input.wave_session_id)}:{}),shuffle_order:order,playback_history:(Array.isArray(input.playback_history)?input.playback_history:[]).filter(id=>allowed.has(id)).slice(-10000),...(input.queue_source!=null?{queue_source:String(input.queue_source).slice(0,160)}:{})};
 }
 
 export function validateConnectDevice(input = {}) {
@@ -185,8 +186,15 @@ export function createConnectService({ db, enabled = false, commandTtlSeconds = 
     return db.transaction(async tx => {
       if(!await ownDevice(tx,userId,sourceDeviceId)||!await ownDevice(tx,userId,targetDeviceId,{online:true}))return { status:'missing_device' };
       const previous=await tx.prepare('SELECT active_device_id,playback_epoch FROM connect_state WHERE user_id=? FOR UPDATE').get(userId);
-      await tx.prepare(`UPDATE connect_commands SET status='superseded',acknowledged_at=CURRENT_TIMESTAMP WHERE user_id=? AND action='transfer' AND status='pending'`).run(userId);
       const target=await tx.prepare('SELECT capabilities_json FROM connect_devices WHERE id=? AND user_id=?').get(targetDeviceId,userId);
+      if (snapshot.wave_session_id != null) {
+        if (!waveSessionId(snapshot.wave_session_id) || !parseJson(target?.capabilities_json,{}).wave_v1) {
+          return { status:'invalid',error:'Обновите целевое приложение для передачи волны' };
+        }
+        const wave = await tx.prepare('SELECT state_json FROM wave_sessions WHERE id=? AND user_id=? FOR UPDATE').get(snapshot.wave_session_id,userId);
+        if (!wave || wave.state_json.current !== snapshot.track_id) return { status:'invalid',error:'Волна переключается. Повторите передачу' };
+      }
+      await tx.prepare(`UPDATE connect_commands SET status='superseded',acknowledged_at=CURRENT_TIMESTAMP WHERE user_id=? AND action='transfer' AND status='pending'`).run(userId);
       const staged=Boolean(parseJson(target?.capabilities_json,{}).transfer_prepare);
       const command=await tx.prepare(`INSERT INTO connect_commands(user_id,source_device_id,target_device_id,action,payload_json,expires_at)
         VALUES(?,?,?,'transfer',?::jsonb,CURRENT_TIMESTAMP+(? * INTERVAL '1 second')) RETURNING id`).get(userId,sourceDeviceId,targetDeviceId,JSON.stringify({...snapshot,transfer_prepare:staged,previous_device_id:previous?.active_device_id||sourceDeviceId,playback_epoch:Number(previous?.playback_epoch||0)+1}),commandTtlSeconds);
@@ -230,6 +238,7 @@ export function createConnectService({ db, enabled = false, commandTtlSeconds = 
       if(new Date(command.expires_at).getTime()<=Date.now())return { status:'expired',state:await stateFrom(tx,userId) };
       const success=Boolean(input.success);
       const originalPayload=parseJson(command.payload_json,{});
+      if(command.action==='transfer'&&success&&originalPayload.wave_session_id&&input.result?.state?.wave_session_id!==originalPayload.wave_session_id)return {status:'invalid',state:await stateFrom(tx,userId)};
       if(command.action==='transfer'&&success&&originalPayload.transfer_prepare&&(!input.result?.state||input.result.state.track_id!==originalPayload.track_id||input.result.state.playing))return {status:'invalid',state:await stateFrom(tx,userId)};
       if(command.action==='deactivate'&&success&&originalPayload.activate_device_id&&input.result?.state?.playing)return {status:'invalid',state:await stateFrom(tx,userId)};
       await tx.prepare(`UPDATE connect_commands SET status=?,result_json=?::jsonb,acknowledged_at=CURRENT_TIMESTAMP WHERE id=?`).run(success?'complete':'failed',JSON.stringify(input.result||{}),commandId);
@@ -264,9 +273,10 @@ export function createConnectService({ db, enabled = false, commandTtlSeconds = 
       if(success&&command.action!=='transfer'&&command.action!=='deactivate'&&input.result?.state){
         const actual=input.result.state;
         const current=await stateFrom(tx,userId);
-        const navigation=normalizeConnectNavigation({...current,...actual},Array.isArray(actual.queue)?actual.queue.map(String).slice(0,10000):current.queue);
-        await tx.prepare(`UPDATE connect_state SET track_id=?,position_seconds=?,duration_seconds=?,playing=?,shuffle=?,repeat_mode=?,navigation_json=?,playback_json=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
-          WHERE user_id=? AND active_device_id=? AND playback_epoch=?`).run(actual.track_id||null,Math.max(0,Number(actual.position_seconds)||0),Math.max(0,Number(actual.duration_seconds)||0),actual.playing?1:0,actual.shuffle?1:0,REPEAT_MODES.has(actual.repeat_mode)?actual.repeat_mode:'off',JSON.stringify(navigation),JSON.stringify(normalizeConnectPlayback(actual)),userId,deviceId,Number(originalPayload.playback_epoch)||0);
+        const actualQueue=Array.isArray(actual.queue)?actual.queue.map(String).slice(0,10000):current.queue;
+        const navigation=normalizeConnectNavigation({...current,...actual},actualQueue);
+        await tx.prepare(`UPDATE connect_state SET track_id=?,position_seconds=?,duration_seconds=?,playing=?,shuffle=?,repeat_mode=?,queue_json=?,navigation_json=?,playback_json=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
+          WHERE user_id=? AND active_device_id=? AND playback_epoch=?`).run(actual.track_id||null,Math.max(0,Number(actual.position_seconds)||0),Math.max(0,Number(actual.duration_seconds)||0),actual.playing?1:0,actual.shuffle?1:0,REPEAT_MODES.has(actual.repeat_mode)?actual.repeat_mode:'off',JSON.stringify(actualQueue),JSON.stringify(navigation),JSON.stringify(normalizeConnectPlayback(actual)),userId,deviceId,Number(originalPayload.playback_epoch)||0);
       }
       return { status:'ok',state:await stateFrom(tx,userId) };
     });

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createDiscoveryHttpController } from '../src/discovery-http.js';
 
-function harness({ catalog = {}, db, body = {}, decodeReference, now } = {}) {
+function harness({ catalog = {}, db, body = {}, decodeReference, now, discoveryWave } = {}) {
   const responses = [];
   const controller = createDiscoveryHttpController({
-    catalog,
+    catalog,discoveryWave,
     db:db || { prepare() { throw new Error('unexpected database access'); } },
     decodeReference:decodeReference || (() => { throw new Error('invalid reference'); }),
     readJson:async () => body,
@@ -60,4 +60,20 @@ test('recommendations are stable for a user and calendar day', async () => {
   await second.controller.handle({ method:'GET' }, {}, new URL('https://music.test/api/recommendations'), { id:7 }, '/api/v1');
   assert.equal(first.responses[0].value.generated_for, '2026-10-13');
   assert.deepEqual(first.responses[0].value, second.responses[0].value);
+});
+
+
+test('local Wave dislikes are scoped to the authenticated user and can be undone',async()=>{
+  const writes=[];const id='11111111-1111-4111-8111-111111111111';
+  const db={prepare:sql=>({get:async()=>({id}),run:async(...args)=>writes.push({sql,args})})};
+  const h=harness({db});
+  for(const method of ['POST','DELETE'])await h.controller.handle({method},{},new URL('https://music.test/api/tracks/'+id+'/dislike'),{id:7},'/api/v1');
+  assert.deepEqual(writes.map(item=>item.args),[[7,id],[7,id]]);
+  assert.match(writes[1].sql,/WHERE user_id=\? AND track_id=\?/);
+  assert.deepEqual(h.responses.map(item=>item.value.disliked),[true,false]);
+});
+test('external discovery feedback is distinct from local Wave prioritization',async()=>{
+  const calls=[];const h=harness({body:{source_id:'42',artist:'Artist',title:'Track'},discoveryWave:{dislike:async(...args)=>{calls.push(args);return true;}}});
+  await h.controller.handle({method:'POST'},{},new URL('https://music.test/api/discovery-wave/dislike'),{id:8},'/api/v1');
+  assert.equal(calls[0][0],8);assert.equal(calls[0][2],true);assert.equal(h.responses[0].status,200);
 });

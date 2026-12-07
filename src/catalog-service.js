@@ -70,10 +70,14 @@ function normalizePlaylistInput(input) {
 }
 
 export function createCatalogService({ db, apiPrefix }) {
-  async function listTracks({ searchParams, userId, responsePrefix = apiPrefix }) {
+  async function listTracks({ searchParams, userId, responsePrefix = apiPrefix, trackIds = null }) {
     const request = parseTrackListRequest(searchParams);
     const where = [];
     const params = { current_user: userId, limit: request.limit, offset: request.offset, seed: request.seed };
+    if (trackIds) {
+      where.push('tracks.id = ANY(@track_ids::text[])');
+      params.track_ids = trackIds;
+    }
     if (request.query) {
       where.push('(title ILIKE @query OR artist ILIKE @query OR album ILIKE @query OR genre ILIKE @query)');
       params.query = `%${request.query}%`;
@@ -119,7 +123,8 @@ export function createCatalogService({ db, apiPrefix }) {
       (SELECT recommended_gain_db FROM loudness_jobs WHERE loudness_jobs.track_id=tracks.id AND status='ready') AS replay_gain_db,
       EXISTS(SELECT 1 FROM track_files ready192 WHERE ready192.track_id=tracks.id AND ready192.variant='aac_192' AND ready192.status='ready') AS aac_192_ready,
       EXISTS(SELECT 1 FROM track_files ready96 WHERE ready96.track_id=tracks.id AND ready96.variant='aac_96' AND ready96.status='ready') AS aac_96_ready,
-      EXISTS(SELECT 1 FROM track_likes likes_state WHERE likes_state.track_id=tracks.id AND likes_state.user_id=@current_user) AS liked
+      EXISTS(SELECT 1 FROM track_likes likes_state WHERE likes_state.track_id=tracks.id AND likes_state.user_id=@current_user) AS liked,
+      EXISTS(SELECT 1 FROM track_dislikes dislikes_state WHERE dislikes_state.track_id=tracks.id AND dislikes_state.user_id=@current_user) AS disliked
       FROM tracks ${filter} ORDER BY ${request.order},id LIMIT @limit OFFSET @offset`;
     const items = (await db.prepare(sql).all(params)).map(track => ({
       ...track,
@@ -248,7 +253,8 @@ export function createCatalogService({ db, apiPrefix }) {
       EXISTS(SELECT 1 FROM track_files ready192 WHERE ready192.track_id=tracks.id AND ready192.variant='aac_192' AND ready192.status='ready') AS aac_192_ready,
       EXISTS(SELECT 1 FROM track_files ready96 WHERE ready96.track_id=tracks.id AND ready96.variant='aac_96' AND ready96.status='ready') AS aac_96_ready,
       play_history.play_count,play_history.last_played_at,
-      EXISTS(SELECT 1 FROM track_likes WHERE track_likes.track_id=tracks.id AND track_likes.user_id=@user_id) liked
+      EXISTS(SELECT 1 FROM track_likes WHERE track_likes.track_id=tracks.id AND track_likes.user_id=@user_id) liked,
+      EXISTS(SELECT 1 FROM track_dislikes WHERE track_dislikes.track_id=tracks.id AND track_dislikes.user_id=@user_id) disliked
       FROM play_history JOIN tracks ON tracks.id=play_history.track_id WHERE play_history.user_id=@user_id
       ORDER BY play_history.last_played_at DESC LIMIT @limit OFFSET @offset`).all(params)).map(track => ({
         ...track,
