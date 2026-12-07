@@ -6,6 +6,7 @@ import path from 'node:path';
 import pg from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
 import { checkWebConnectEvents } from './connect-web-sse-integration.mjs';
+import { checkConnectOwnershipRace } from './connect-offline-race-integration.mjs';
 
 const databaseUrl=process.env.CONNECT_TEST_DATABASE_URL;
 if(!databaseUrl)throw new Error('CONNECT_TEST_DATABASE_URL is required');
@@ -100,6 +101,7 @@ try{
   const second=await request('/login',null,'POST',{username:secondaryName,password});assert.equal(second.status,200);
   assert.equal((await request('/connect/status',second.cookie)).data.enabled,false);
   assert.equal((await request('/connect/settings',second.cookie,'PUT',{enabled:true})).status,200);
+  await checkConnectOwnershipRace({databaseUrl,request,cookie:first.cookie});
   await checkWebConnectEvents({origin,cookie:first.cookie});
   const streamDevices=['sse_primary_device','sse_secondary_device'],streams=[];
   async function subscribe(cookie,device){

@@ -149,11 +149,11 @@ export function createConnectService({ db, enabled = false, commandTtlSeconds = 
 
   async function releaseOfflineActiveDevice(userId) {
     return db.transaction(async tx => {
-      const active=await tx.prepare(`SELECT state.active_device_id,
-          (device.id IS NOT NULL AND device.revoked_at IS NULL AND device.last_seen_at>CURRENT_TIMESTAMP-(? * INTERVAL '1 second')) AS online
-        FROM connect_state state LEFT JOIN connect_devices device ON device.id=state.active_device_id AND device.user_id=state.user_id
-        WHERE state.user_id=? FOR UPDATE OF state`).get(onlineSeconds,userId);
-      if(!active?.active_device_id||active.online)return false;
+      // Lock ownership first. A locking outer join can recheck a newly changed
+      // state row against an older device snapshot after waiting on another writer.
+      const active=await tx.prepare('SELECT active_device_id FROM connect_state WHERE user_id=? FOR UPDATE').get(userId);
+      if(!active?.active_device_id)return false;
+      if(await ownDevice(tx,userId,active.active_device_id,{online:true}))return false;
       await tx.prepare(`UPDATE connect_state SET active_device_id=NULL,playing=0,revision=revision+1,updated_at=CURRENT_TIMESTAMP
         WHERE user_id=? AND active_device_id=?`).run(userId,active.active_device_id);
       await tx.prepare(`UPDATE connect_commands SET status='cancelled',acknowledged_at=CURRENT_TIMESTAMP
