@@ -29,7 +29,8 @@ input[type="checkbox"],input[type="radio"] { min-height:0; accent-color:var(--ac
 input[type="range"] { min-height:0; }
 .shell { max-width:1600px; padding:24px 32px 160px; }
 .shell>header { min-height:48px; margin-bottom:28px; }
-.brand { font-size:1.5rem; letter-spacing:-.04em; }
+.brand { display:flex; align-items:center; gap:10px; font-size:1.5rem; letter-spacing:-.04em; }
+.brand-logo { display:block; width:32px; height:32px; flex:0 0 32px; object-fit:contain; }
 .library-layout { grid-template-columns:208px minmax(0,1fr); gap:32px; }
 .catalog-tabs { top:20px; padding:10px 0; border:0; border-radius:0; background:transparent; box-shadow:none; backdrop-filter:none; }
 .nav-section { gap:3px; }
@@ -46,6 +47,8 @@ input[type="range"] { min-height:0; }
 .catalog-tools { flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:14px; }
 .search-box { min-width:220px; max-width:none; background:var(--panel); border:1px solid var(--signal-outline); }
 .search-box input { min-width:0; }
+/* The composite search field already indicates focus on its outer border. */
+.search-box input:focus { outline:none; }
 .catalog-options { flex-wrap:wrap; gap:8px; }
 .catalog-options select { min-width:0; font-size:.86rem; }
 .active-filter { min-height:12px; }

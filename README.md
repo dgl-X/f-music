@@ -16,18 +16,27 @@
 
 ### Web
 
-![Web-интерфейс Family Music](docs/images/web-library.png)
+![Главная Family Music](docs/images/web-home-dark.png)
+
+<details><summary>Светлая тема и альбом</summary>
+
+![Светлая тема](docs/images/web-home-light.png)
+![Альбом](docs/images/web-album-dark.png)
+
+</details>
 
 ### Android
 
-<img src="docs/images/android-library.png" alt="Android-клиент Family Music" width="320">
+<img src="docs/images/android-listen.png" alt="Главная Android" width="280"> <img src="docs/images/android-library.png" alt="Библиотека Android" width="280">
+
+На изображениях — демонстрационные данные. Android показан рендерами нативных Java Views.
 
 ## Текущее состояние
 
-Текущие версии: сервер **0.1.44**, Android **1.0.93**.
+Текущие версии: сервер **0.1.45**, Android **1.0.94**.
 Обновлены интерфейсы, библиотека и поиск. Добавлены «Моя волна», внешние
 «Открытия», предварительное прослушивание и импорт из внешних источников.
-API v1 сохранён. Изменения: [`RELEASE_0.1.44.md`](RELEASE_0.1.44.md).
+API v1 сохранён. Изменения: [`RELEASE_0.1.45.md`](RELEASE_0.1.45.md).
 Connect остаётся экспериментальным и настраивается администратором и пользователем.
 Перед обновлением остановите все старые API/worker: смешанный rolling upgrade
 не поддерживается. Подробности: [`WORKER_COORDINATION.md`](WORKER_COORDINATION.md).
