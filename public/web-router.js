@@ -2,7 +2,6 @@ const topLevelRoutes = new Map([
   ['overview', 'overview'],
   ['liked', 'liked'],
   ['wave', 'wave'],
-  ['discovery', 'discovery'],
   ['recommendations', 'recommendations'],
   ['search', 'search'],
   ['tracks', 'tracks'],
@@ -36,6 +35,7 @@ export function parseWebRoute(pathname = '/', search = '', homeView = 'liked') {
     kind: ['tracks', 'albums', 'artists'].includes(query.get('kind')) ? query.get('kind') : 'tracks',
     canonical: true,
   };
+  if (parts.length === 1 && parts[0] === 'discovery') { route.view = 'overview'; route.canonical = false; return route; }
   if (!parts.length) { route.view = topLevelRoutes.has(homeView) ? homeView : 'liked'; route.canonical = false; return route; }
   if (parts.length === 1 && topLevelRoutes.has(parts[0])) { route.view = topLevelRoutes.get(parts[0]); return route; }
   if (parts.length === 2 && parts[0] === 'settings' && parts[1] === 'recognition-queue') { route.view = 'recognition'; return route; }

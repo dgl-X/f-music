@@ -1,6 +1,6 @@
 {
   "name": "family-music",
-  "version": "0.1.45",
+  "version": "0.1.46",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -23,7 +23,11 @@
     "import:openvk:dry": "node scripts/import-openvk.js --dry-run",
     "import:openvk": "node scripts/import-openvk.js --skip-export",
     "migrate:postgres": "node scripts/migrate-sqlite-to-postgres.js",
-    "test:wave:connect": "node scripts/wave-connect-integration.mjs"
+    "test:wave:connect": "node scripts/wave-connect-integration.mjs",
+    "test:listening:taste": "node scripts/listening-taste-integration.mjs",
+    "test:audio-features": "python3 -m unittest discover -s scripts/audio-features -p 'test_*.py' -v",
+    "test:wave:index": "node scripts/wave-index-integration.mjs",
+    "test:recognition:integration": "node scripts/recognition-integration.mjs"
   },
   "dependencies": {
     "pg": "^8.16.3"

@@ -18,7 +18,7 @@ export function validOfflineStart(startedAt,serverNow,consentAt,sessionAt) {
   return Number.isSafeInteger(startedAt)&&startedAt>=serverNow-OFFLINE_LISTENING_WINDOW_MS&&startedAt<=serverNow+1000
     &&startedAt>=Math.max(new Date(consentAt).getTime(),new Date(sessionAt).getTime())-1000;
 }
-const dto=row=>({enabled:Boolean(row?.enabled),generation:Number(row?.generation||0),started_at:row?.started_at||null,
+const dto=row=>({enabled:Boolean(row?.enabled),generation:Number(row?.generation||0),personalization_enabled:Boolean(row?.personalization_enabled),started_at:row?.started_at||null,
   offline_window_ms:OFFLINE_LISTENING_WINDOW_MS,server_time_ms:Date.now()});
 
 export function createListeningEvents({db,connectEnabled=false,now=()=>Date.now()}) {
@@ -26,10 +26,10 @@ export function createListeningEvents({db,connectEnabled=false,now=()=>Date.now(
     const session=await db.prepare('SELECT token_hash FROM sessions WHERE id=? AND user_id=?').get(user.session_id,user.id);
     return session?createHash('sha256').update('family-music/listening-journal/v1\0'+session.token_hash).digest('hex'):null;
   }
-  async function settings(userId){return dto(await db.prepare('SELECT enabled,generation,started_at FROM listening_preferences WHERE user_id=?').get(userId));}
+  async function settings(userId){return dto(await db.prepare('SELECT enabled,generation,started_at,personalization_enabled FROM listening_preferences WHERE user_id=?').get(userId));}
   async function lock(tx,userId){
     await tx.prepare('INSERT INTO listening_preferences(user_id) VALUES(?) ON CONFLICT(user_id) DO NOTHING').run(userId);
-    return tx.prepare('SELECT enabled,generation,started_at FROM listening_preferences WHERE user_id=? FOR UPDATE').get(userId);
+    return tx.prepare('SELECT enabled,generation,started_at,personalization_enabled FROM listening_preferences WHERE user_id=? FOR UPDATE').get(userId);
   }
   async function configure(userId,enabled){
     if(typeof enabled!=='boolean')return{status:'invalid'};
@@ -37,7 +37,7 @@ export function createListeningEvents({db,connectEnabled=false,now=()=>Date.now(
       const previous=await lock(tx,userId);
       if(previous.enabled!==enabled)await tx.prepare(`UPDATE listening_preferences SET enabled=?,generation=generation+1,
         started_at=CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE started_at END WHERE user_id=?`).run(enabled,enabled,userId);
-      return{status:'ok',settings:dto(await tx.prepare('SELECT enabled,generation,started_at FROM listening_preferences WHERE user_id=?').get(userId))};
+      return{status:'ok',settings:dto(await tx.prepare('SELECT enabled,generation,started_at,personalization_enabled FROM listening_preferences WHERE user_id=?').get(userId))};
     });
   }
   async function clear(userId){
@@ -50,7 +50,7 @@ export function createListeningEvents({db,connectEnabled=false,now=()=>Date.now(
       return settingsFrom(tx,userId);
     });
   }
-  async function settingsFrom(tx,userId){return dto(await tx.prepare('SELECT enabled,generation,started_at FROM listening_preferences WHERE user_id=?').get(userId));}
+  async function settingsFrom(tx,userId){return dto(await tx.prepare('SELECT enabled,generation,started_at,personalization_enabled FROM listening_preferences WHERE user_id=?').get(userId));}
 
   async function record(user,value){
     if(!validateListeningCounter(value))return{status:'invalid'};

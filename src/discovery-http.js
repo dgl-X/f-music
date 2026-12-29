@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 const LOCAL_ID = /^[0-9a-f-]{36}$/;
 
-export function createDiscoveryHttpController({ catalog, db, discoveryWave, decodeReference, readJson, sendJson, now = () => new Date() }) {
+export function createDiscoveryHttpController({ catalog, db, decodeReference, readJson, sendJson, now = () => new Date() }) {
   async function recommendations(res, user, apiPrefix) {
     const tracks = (await db.prepare(`SELECT tracks.id,tracks.title,tracks.artist,tracks.album,tracks.filename,tracks.mime_type,
       tracks.size_bytes,tracks.duration_seconds,tracks.created_at,tracks.cover_key,tracks.genre,tracks.year,tracks.track_number,tracks.disc_number,
@@ -93,18 +93,8 @@ export function createDiscoveryHttpController({ catalog, db, discoveryWave, deco
       else await db.prepare('DELETE FROM track_dislikes WHERE user_id=? AND track_id=?').run(user.id,id);
       sendJson(res,200,{disliked:req.method === 'POST'}); return true;
     }
-    if (url.pathname === '/api/discovery-wave/dislike' && ['POST','DELETE'].includes(req.method)) {
-      const body = await readJson(req, 4096);
-      if (!await discoveryWave.dislike(user.id,body,req.method === 'POST')) {
-        sendJson(res,400,{error:'Нужны идентификатор, исполнитель и название трека'}); return true;
-      }
-      sendJson(res,200,{ok:true}); return true;
-    }
-    if (url.pathname === '/api/discovery-wave/batch' && req.method === 'POST') {
-      const body = await readJson(req, 16384);
-      const excluded = Array.isArray(body?.excluded) ? body.excluded.filter(id => typeof id === 'string' && id.length <= 45).slice(-280) : [];
-      const batchNumber = Number.isSafeInteger(body?.batch_number) ? Math.max(0,body.batch_number) % 100000 : 0;
-      sendJson(res, 200, { items:await discoveryWave.batch(user.id,excluded,apiPrefix,batchNumber) });
+    if (url.pathname.startsWith('/api/discovery-wave/')) {
+      sendJson(res, 410, { error:'Внешняя волна удалена. Используйте Мою волну или поиск музыки.', error_code:'external_wave_removed' });
       return true;
     }
     if (url.pathname === '/api/recommendations' && req.method === 'GET') {

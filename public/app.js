@@ -1,3 +1,5 @@
+import { connectedFederationPeers, loadFederationInvitations } from './federation-settings.js';
+import { submitRecognitionBulk } from './recognition-bulk.js';
 import { showToast, promptText, confirmAction, enhanceInterface } from './ui-feedback.js';
 import { formatTrackTitle } from './track-title.js';
 import { WaveClient } from './wave-client.js';
@@ -96,7 +98,6 @@ let repeatMode = 'off';
 let stateSaveTimer;
 let sessionUser=null;
 let waveMode=false;
-let discoveryMode = null;
 let waveMediaTrackId=null;
 let listeningTracker=null;
 let listeningPageLifecycle=null;
@@ -173,11 +174,11 @@ function updateViewControls() {
   const heading=document.querySelector('#view-heading');
   if(heading)heading.textContent=viewTitle(activeView,activePlaylist?.title);
   const hero=document.querySelector('.hero');
-  if(hero)hero.hidden=['overview','collection','not-found','recognition','settings','wave','discovery'].includes(activeView);
+  if(hero)hero.hidden=['overview','collection','not-found','recognition','settings','wave'].includes(activeView);
   const sort=document.querySelector('#sort'),scope=document.querySelector('#search-scope'),tools=document.querySelector('.catalog-tools'),search=document.querySelector('#search');
   if(sort){sort.hidden=!['tracks','liked'].includes(activeView);sort.value=sortMode;}
   if(scope){scope.hidden=activeView!=='tracks';scope.value=searchScope;}
-  if(tools)tools.hidden=['overview','recognition','upload','recommendations','search','collection','playlist','settings','not-found','wave','discovery'].includes(activeView);
+  if(tools)tools.hidden=['overview','recognition','upload','recommendations','search','collection','playlist','settings','not-found','wave'].includes(activeView);
   if(search&&search.value!==searchQuery)search.value=searchQuery;
 }
 
@@ -239,7 +240,7 @@ function renderAuth(isSetup) {
   connectClient?.stop();connectClient=null;connectState=null;clearInterval(connectUiTimer);connectUiTimer=null;
   cancelAudioPrefetch();
   const oldPlayer=document.querySelector('#player');if(oldPlayer){oldPlayer.pause();oldPlayer.removeAttribute('src');oldPlayer.load();}
-  cancelMediaPreparation();mediaSelections.clear();mediaPlaybackClient=null;audioCache.clear();activeBlobUrl='';waveClient.reset();waveMode=false;discoveryMode=null;sessionUser=null;
+  cancelMediaPreparation();mediaSelections.clear();mediaPlaybackClient=null;audioCache.clear();activeBlobUrl='';waveClient.reset();waveMode=false;sessionUser=null;
   app.innerHTML = `<section class="auth"><div class="card"><div class="brand"><img class="brand-logo" src="/favicon.svg?v=signal1" alt="" width="32" height="32">${escapeHtml(instanceName)}</div><p class="subtitle">${isSetup ? 'Создайте первого администратора' : 'Ваша личная музыкальная библиотека'}</p>
     <form id="auth-form">
       ${isSetup ? '<label>Отображаемое имя<input name="display_name" autocomplete="name" required></label>' : ''}
@@ -268,13 +269,13 @@ async function renderLibrary(user) {
   sessionUser=user;
   const initialRoute=applyLocationRoute();
   app.innerHTML = `<a class="skip-link" href="#main-content">Перейти к музыке</a><section class="shell"><header><button class="secondary" id="navigation-toggle" aria-label="Разделы музыки" aria-controls="library-navigation" aria-expanded="false">☰</button><div class="brand"><img class="brand-logo" src="/favicon.svg?v=signal1" alt="" width="32" height="32">${escapeHtml(instanceName)}</div><div class="user"><span>${escapeHtml(user.display_name)}</span><button class="secondary" id="web-settings">Настройки</button><button class="secondary" id="logout">Выйти</button></div></header>
-    <div class="library-layout"><nav class="catalog-tabs" id="library-navigation" aria-label="Разделы музыки"><div class="nav-section"><span class="nav-label">Слушать</span><button class="tab" data-view="overview">Главная</button><button class="tab" data-view="liked">Мне нравится</button><button class="tab" data-view="wave">Моя волна</button><button class="tab" data-view="recommendations">Для вас</button><button class="tab" data-view="discovery">Открытия</button></div><div class="nav-section"><span class="nav-label">Библиотека</span><button class="tab" data-view="tracks">Все треки</button><button class="tab" data-view="artists">Исполнители</button><button class="tab" data-view="albums">Альбомы</button><button class="tab" data-view="playlists">Плейлисты</button></div><div class="nav-section"><span class="nav-label">Сервис</span><button class="tab" data-view="search">Поиск</button><button class="tab" data-view="history">Недавно слушали</button><button class="tab" data-view="upload">Загрузка</button></div></nav><section class="library-content" id="main-content" tabindex="-1">
+    <div class="library-layout"><nav class="catalog-tabs" id="library-navigation" aria-label="Разделы музыки"><div class="nav-section"><span class="nav-label">Слушать</span><button class="tab" data-view="overview">Главная</button><button class="tab" data-view="liked">Мне нравится</button><button class="tab" data-view="wave">Моя волна</button><button class="tab" data-view="recommendations">Для вас</button></div><div class="nav-section"><span class="nav-label">Библиотека</span><button class="tab" data-view="tracks">Все треки</button><button class="tab" data-view="artists">Исполнители</button><button class="tab" data-view="albums">Альбомы</button><button class="tab" data-view="playlists">Плейлисты</button></div><div class="nav-section"><span class="nav-label">Сервис</span><button class="tab" data-view="search">Поиск</button><button class="tab" data-view="history">Недавно слушали</button><button class="tab" data-view="upload">Загрузка</button></div></nav><section class="library-content" id="main-content" tabindex="-1">
     <div class="hero"><div><h1 id="view-heading">Музыка</h1></div></div>
     <div class="catalog-tools"><div class="search-box">⌕<input id="search" aria-label="Поиск в медиатеке" type="search" placeholder="Поиск музыки" autocomplete="off"></div><button type="button" class="secondary filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="catalog-options">${icon('filter')}<span>Фильтры</span></button><div class="catalog-options" id="catalog-options"><select id="search-scope" aria-label="Какие треки показывать"><option value="all">Общая библиотека</option><option value="local">Только этот сервер</option><option value="remote">Только федерация</option></select><select id="sort" aria-label="Сортировка"><option value="newest">Сначала новые</option><option value="oldest">Сначала старые</option><option value="title">По названию</option><option value="artist">По исполнителю</option><option value="album">По альбому</option><option value="year">По году</option></select><select id="page-size" aria-label="Треков на странице"><option value="50">50 на странице</option><option value="100">100 на странице</option><option value="200">200 на странице</option></select></div></div>
     <div class="active-filter" id="active-filter"></div><div id="catalog-content"></div></section></div></section>
     <section class="player-bar" id="player-bar" aria-label="Музыкальный плеер">
       <audio id="player" preload="metadata"></audio>
-      <div class="now-playing"><button type="button" class="cover" id="now-cover" aria-label="Развернуть плеер">♫</button><button class="now-text" id="now-details" title="Открыть трек"><span class="now-title" id="now-title">Выберите трек</span><span class="now-artist" id="now-artist">Family Music</span><small id="discovery-track-source" hidden></small><small id="media-status" role="status" aria-live="polite"></small><small id="connect-status" role="status" aria-live="polite"></small></button><div class="player-feedback"><button class="player-like" id="player-like" title="Мне нравится" aria-label="Добавить во Мне нравится">♡</button><button class="player-dislike" id="player-dislike" hidden title="Не рекомендовать" aria-label="Не рекомендовать этот трек"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 14v5a2 2 0 0 0 3 2l4-7V3H6L3 12v2Z M16 3h5v11h-5"/></svg></button></div></div>
+      <div class="now-playing"><button type="button" class="cover" id="now-cover" aria-label="Развернуть плеер">♫</button><button class="now-text" id="now-details" title="Открыть трек"><span class="now-title" id="now-title">Выберите трек</span><span class="now-artist" id="now-artist">Family Music</span><small id="media-status" role="status" aria-live="polite"></small><small id="connect-status" role="status" aria-live="polite"></small></button><div class="player-feedback"><button class="player-like" id="player-like" title="Мне нравится" aria-label="Добавить во Мне нравится">♡</button><button class="player-dislike" id="player-dislike" hidden title="Не рекомендовать" aria-label="Не рекомендовать этот трек"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 14v5a2 2 0 0 0 3 2l4-7V3H6L3 12v2Z M16 3h5v11h-5"/></svg></button></div></div>
       <div class="transport"><div class="transport-buttons"><button class="mode-control" id="shuffle" title="Перемешать" aria-label="Перемешать" aria-pressed="false">${icon('shuffle')}</button><button class="control" id="previous" title="Предыдущий" aria-label="Предыдущий трек">${icon('previous')}</button><button class="control main-control" id="toggle" title="Воспроизвести" aria-label="Воспроизвести">${icon('play')}</button><button class="control" id="next" title="Следующий" aria-label="Следующий трек">${icon('next')}</button><button class="mode-control" id="repeat" title="Повтор выключен" aria-label="Повтор выключен" aria-pressed="false">${icon('repeat')}</button></div><div class="timeline"><span id="elapsed">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Позиция воспроизведения"><span id="total">0:00</span></div></div>
       <div class="volume"><button class="mode-control" id="normalization" title="Выравнивание громкости" aria-label="Выравнивание громкости" aria-pressed="false">RG</button><span class="volume-icon" aria-hidden="true">${icon('volume')}</span><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Громкость"><button class="mode-control connect-toggle" id="connect-toggle" title="Слушать на другом устройстве" aria-label="Слушать на другом устройстве" hidden>▧</button><button class="queue-toggle" id="queue-toggle" title="Очередь" aria-label="Открыть очередь" aria-controls="queue-panel" aria-expanded="false">${icon('queue')}</button></div>
     </section><aside class="queue-panel" id="queue-panel" aria-label="Очередь воспроизведения" aria-hidden="true"><div class="queue-header"><div><strong>Очередь</strong><span id="queue-count"></span></div><button id="queue-close" aria-label="Закрыть очередь">×</button></div><div class="queue-list" id="queue-list"></div></aside>`;
@@ -409,7 +410,7 @@ async function editFederationPeerPolicy(peer,settings){
 
 async function showFederationSettings(){
   const dialog=document.createElement('dialog');dialog.className='stats-dialog settings-dialog';
-  dialog.innerHTML=`<form class="stats-shell recognition-settings-form"><div class="stats-head"><div><div class="dialog-title">Федерация</div><small>Identity, адреса и доверенные ноды</small></div><button type="button" class="stats-close" aria-label="Закрыть">×</button></div><div class="federation-identity">Загрузка…</div><label class="settings-check"><input type="checkbox" name="enabled"><span><strong>Включить федерацию</strong><small>Публичное описание ноды станет доступно по federation/v1</small></span></label><label>Экспорт каталога<select name="export_policy"><option value="none">Ничего не публиковать</option><option value="albums">Только выбранные альбомы</option><option value="collections">Только выбранные коллекции</option><option value="all">Вся библиотека — только метаданные</option></select></label><section class="federation-album-picker" hidden><div class="federation-section-head"><strong>Опубликованные альбомы</strong></div><input class="federation-album-search" type="search" placeholder="Найти альбом"><div class="federation-album-list invitation-list settings-hint"></div></section><section class="federation-collection-picker" hidden><div class="federation-section-head"><strong>Опубликованные коллекции</strong></div><div class="federation-collection-list invitation-list settings-hint"></div></section><section class="federation-invitations"><div class="federation-section-head"><strong>Коллекции публикации</strong><button type="button" class="secondary create-collection">Создать</button></div><div class="federation-collections invitation-list settings-hint"></div></section><small class="settings-hint">Соседние ноды видят только выбранную часть библиотеки. Лайки, история, пользователи и плейлисты не передаются.</small><label>Публичный HTTPS-адрес<input name="public_endpoint" type="url" placeholder="https://music.example.net"></label><label>Внутренний HTTPS-адрес<input name="private_endpoint" type="url" placeholder="https://PRIVATE-IP:8443"></label><div class="endpoint-check-result settings-hint">Адреса ещё не проверялись.</div><small class="settings-hint">Private endpoint принимает только точный частный IP. Identity создаётся один раз и не меняется при смене адреса.</small><section class="federation-invitations"><div class="federation-section-head"><strong>Подключить другую ноду</strong></div><textarea name="invitation_code" rows="4" placeholder="Вставьте fm-invite-v1:…"></textarea><button type="button" class="secondary accept-invitation">Подключить по приглашению</button><div class="pairing-result settings-hint"></div></section><section class="federation-invitations"><div class="federation-section-head"><strong>Подключённые ноды</strong></div><div class="peer-list invitation-list settings-hint">Загрузка…</div></section><section class="federation-invitations"><div class="federation-section-head"><strong>Одноразовые приглашения</strong><button type="button" class="secondary create-invitation">Создать</button></div><div class="invitation-result"></div><div class="invitation-list settings-hint">Загрузка…</div></section><div class="error"></div><div class="dialog-actions"><button type="button" class="secondary initialize-identity">Создать identity</button><button type="button" class="secondary check-endpoints">Проверить адреса</button><button type="button" class="secondary federation-cancel">Отмена</button><button class="primary">Сохранить</button></div></form>`;
+  dialog.innerHTML=`<form class="stats-shell recognition-settings-form"><div class="stats-head"><div><div class="dialog-title">Федерация</div><small>Identity, адреса и доверенные ноды</small></div><button type="button" class="stats-close" aria-label="Закрыть">×</button></div><div class="federation-identity">Загрузка…</div><label class="settings-check"><input type="checkbox" name="enabled"><span><strong>Включить федерацию</strong><small>Публичное описание ноды станет доступно по federation/v1</small></span></label><label>Экспорт каталога<select name="export_policy"><option value="none">Ничего не публиковать</option><option value="albums">Только выбранные альбомы</option><option value="collections">Только выбранные коллекции</option><option value="all">Вся библиотека — только метаданные</option></select></label><section class="federation-album-picker" hidden><div class="federation-section-head"><strong>Опубликованные альбомы</strong></div><input class="federation-album-search" type="search" placeholder="Найти альбом"><div class="federation-album-list invitation-list settings-hint"></div></section><section class="federation-collection-picker" hidden><div class="federation-section-head"><strong>Опубликованные коллекции</strong></div><div class="federation-collection-list invitation-list settings-hint"></div></section><section class="federation-invitations"><div class="federation-section-head"><strong>Коллекции публикации</strong><button type="button" class="secondary create-collection">Создать</button></div><div class="federation-collections invitation-list settings-hint"></div></section><small class="settings-hint">Соседние ноды видят только выбранную часть библиотеки. Лайки, история, пользователи и плейлисты не передаются.</small><label>Публичный HTTPS-адрес<input name="public_endpoint" type="url" placeholder="https://music.example.net"></label><label>Внутренний HTTPS-адрес<input name="private_endpoint" type="url" placeholder="https://PRIVATE-IP:8443"></label><div class="endpoint-check-result settings-hint">Адреса ещё не проверялись.</div><small class="settings-hint">Private endpoint принимает только точный частный IP. Identity создаётся один раз и не меняется при смене адреса.</small><section class="federation-invitations"><div class="federation-section-head"><strong>Подключить другую ноду</strong></div><textarea name="invitation_code" rows="4" placeholder="Вставьте fm-invite-v1:…"></textarea><button type="button" class="secondary accept-invitation">Подключить по приглашению</button><div class="pairing-result settings-hint"></div></section><section class="federation-invitations"><div class="federation-section-head"><strong>Подключённые ноды</strong></div><div class="peer-list invitation-list settings-hint">Загрузка…</div></section><section class="federation-invitations"><div class="federation-section-head"><strong>Одноразовые приглашения</strong><button type="button" class="secondary create-invitation">Создать</button></div><div class="invitation-result"></div><div class="invitation-list settings-hint" data-federation-invitations>Загрузка…</div></section><div class="error"></div><div class="dialog-actions"><button type="button" class="secondary initialize-identity">Создать identity</button><button type="button" class="secondary check-endpoints">Проверить адреса</button><button type="button" class="secondary federation-cancel">Отмена</button><button class="primary">Сохранить</button></div></form>`;
   document.body.append(dialog);dialog.showModal();const form=dialog.querySelector('form'),error=form.querySelector('.error'),identityBox=form.querySelector('.federation-identity');
   const close=()=>dialog.close();form.querySelector('.stats-close').onclick=close;form.querySelector('.federation-cancel').onclick=close;dialog.addEventListener('close',()=>dialog.remove());
   let state;
@@ -424,9 +425,9 @@ async function showFederationSettings(){
   form.querySelector('.create-collection').onclick=async()=>{if(await editFederationCollection()){state=await api('/api/v1/admin/federation');render();}};
   form.querySelector('.initialize-identity').onclick=async()=>{error.textContent='';try{state=await api('/api/v1/admin/federation',{method:'PUT',body:JSON.stringify({initialize:true,enabled:false,export_policy:form.elements.export_policy.value,selected_albums:selectedAlbums(),selected_collections:selectedCollections(),endpoints:endpoints()})});render();}catch(problem){error.textContent=problem.message;}};
   form.querySelector('.check-endpoints').onclick=async()=>{error.textContent='';const values=endpoints(),result=form.querySelector('.endpoint-check-result');if(!values.length){result.textContent='Сначала укажите хотя бы один HTTPS-адрес.';return;}result.textContent='Проверяем TLS, DNS и описание ноды…';const lines=[];for(const item of values)try{const checked=await api('/api/v1/admin/federation/check-endpoint',{method:'POST',body:JSON.stringify(item)});lines.push(`✓ ${item.scope}: ${checked.node_id} · ${checked.address}`);}catch(problem){lines.push(`✕ ${item.scope}: ${problem.message}`);}result.textContent=lines.join('\n');};
-  const loadInvitations=async()=>{const root=form.querySelector('.invitation-list');try{const data=await api('/api/v1/admin/federation/invitations');const names={active:'Активно',used:'Использовано',expired:'Истекло',revoked:'Отозвано'};root.innerHTML=data.items.length?data.items.map(item=>`<div><span><strong>${names[item.status]||item.status}</strong><small>${escapeHtml(item.endpoint)} · до ${new Date(item.expires_at).toLocaleString('ru-RU')}</small></span>${item.status==='active'?`<button type="button" class="secondary revoke-invitation" data-id="${item.id}">Отозвать</button>`:''}</div>`).join(''):'Активных и старых приглашений пока нет.';root.querySelectorAll('.revoke-invitation').forEach(button=>button.onclick=async()=>{await api(`/api/v1/admin/federation/invitations/${button.dataset.id}`,{method:'DELETE'});loadInvitations();});}catch(problem){root.textContent=problem.message;}};
+  const loadInvitations=()=>loadFederationInvitations(form,{api,escapeHtml});
   form.querySelector('.create-invitation').onclick=async()=>{error.textContent='';try{const created=await api('/api/v1/admin/federation/invitations',{method:'POST',body:JSON.stringify({expires_minutes:15})}),root=form.querySelector('.invitation-result');root.innerHTML=`<textarea readonly rows="4">${escapeHtml(created.code)}</textarea><button type="button" class="secondary copy-invitation">Копировать</button><small>Секрет показан один раз и действует 15 минут.</small>`;root.querySelector('.copy-invitation').onclick=async()=>{const area=root.querySelector('textarea');try{await navigator.clipboard.writeText(area.value);root.querySelector('.copy-invitation').textContent='Скопировано';}catch{area.select();document.execCommand('copy');}};loadInvitations();}catch(problem){error.textContent=problem.message;}};
-  const loadPeers=async()=>{const root=form.querySelector('.peer-list');try{const data=await api('/api/v1/admin/federation/peers'),names={compatible:'Совместима',limited:'Ограниченная совместимость',upgrade_required:'Требуется обновление',revoked:'Отключена'},policies={inherit:'Общие правила',none:'Ничего',all:'Вся библиотека',albums:'Выбранные альбомы',collections:'Выбранные коллекции'};root.innerHTML=data.items.length?data.items.map(item=>`<div><span><strong>${escapeHtml(item.label||item.endpoint)}</strong><small>${names[item.status]||escapeHtml(item.status)} · удалённых треков: ${Number(item.remote_tracks||0)}</small><small>Публикация: ${policies[item.export_policy]||'Общие правила'}</small><small>${item.sync_error?`Ошибка sync: ${escapeHtml(item.sync_error)}`:item.last_synced_at?`Синхронизация: ${new Date(item.last_synced_at).toLocaleString('ru-RU')}`:'Синхронизация ещё не выполнялась'}</small>${item.notify_error?`<small>Ошибка notify: ${escapeHtml(item.notify_error)}</small>`:''}<small>${escapeHtml(item.node_id)}</small></span><span class="peer-actions">${item.status!=='revoked'?`<button type="button" class="secondary check-peer" data-id="${escapeHtml(item.node_id)}">Проверить</button><button type="button" class="secondary peer-policy" data-id="${escapeHtml(item.node_id)}">Доступ</button><button type="button" class="secondary revoke-peer" data-id="${escapeHtml(item.node_id)}">Отключить</button>`:''}</span></div>`).join(''):'Подключённых нод пока нет.';root.querySelectorAll('.check-peer').forEach(button=>button.onclick=async()=>{const original=button.textContent;button.disabled=true;button.textContent='Проверяем…';try{const result=await api(`/api/v1/admin/federation/peers/${button.dataset.id}/check`,{method:'POST'});button.textContent=`Доступна · ${Number(result.latency_ms)} мс`;setTimeout(loadPeers,1500);}catch(problem){button.textContent=`Недоступна`;button.title=problem.message;}finally{button.disabled=false;setTimeout(()=>{if(button.isConnected)button.textContent=original;},5000);}});root.querySelectorAll('.peer-policy').forEach(button=>button.onclick=async()=>{const peer=data.items.find(item=>item.node_id===button.dataset.id);if(await editFederationPeerPolicy(peer,state))loadPeers();});root.querySelectorAll('.revoke-peer').forEach(button=>button.onclick=async()=>{if(!confirm('Отключить доверенную ноду?'))return;await api(`/api/v1/admin/federation/peers/${button.dataset.id}`,{method:'DELETE'});loadPeers();});}catch(problem){root.textContent=problem.message;}};
+  const loadPeers=async()=>{const root=form.querySelector('.peer-list');try{const response=await api('/api/v1/admin/federation/peers'),data={...response,items:connectedFederationPeers(response.items)},names={compatible:'Совместима',limited:'Ограниченная совместимость',upgrade_required:'Требуется обновление',revoked:'Отключена'},policies={inherit:'Общие правила',none:'Ничего',all:'Вся библиотека',albums:'Выбранные альбомы',collections:'Выбранные коллекции'};root.innerHTML=data.items.length?data.items.map(item=>`<div><span><strong>${escapeHtml(item.label||item.endpoint)}</strong><small>${names[item.status]||escapeHtml(item.status)} · удалённых треков: ${Number(item.remote_tracks||0)}</small><small>Публикация: ${policies[item.export_policy]||'Общие правила'}</small><small>${item.sync_error?`Ошибка sync: ${escapeHtml(item.sync_error)}`:item.last_synced_at?`Синхронизация: ${new Date(item.last_synced_at).toLocaleString('ru-RU')}`:'Синхронизация ещё не выполнялась'}</small>${item.notify_error?`<small>Ошибка notify: ${escapeHtml(item.notify_error)}</small>`:''}<small>${escapeHtml(item.node_id)}</small></span><span class="peer-actions">${item.status!=='revoked'?`<button type="button" class="secondary check-peer" data-id="${escapeHtml(item.node_id)}">Проверить</button><button type="button" class="secondary peer-policy" data-id="${escapeHtml(item.node_id)}">Доступ</button><button type="button" class="secondary revoke-peer" data-id="${escapeHtml(item.node_id)}">Отключить</button>`:''}</span></div>`).join(''):'Подключённых нод пока нет.';root.querySelectorAll('.check-peer').forEach(button=>button.onclick=async()=>{const original=button.textContent;button.disabled=true;button.textContent='Проверяем…';try{const result=await api(`/api/v1/admin/federation/peers/${button.dataset.id}/check`,{method:'POST'});button.textContent=`Доступна · ${Number(result.latency_ms)} мс`;setTimeout(loadPeers,1500);}catch(problem){button.textContent=`Недоступна`;button.title=problem.message;}finally{button.disabled=false;setTimeout(()=>{if(button.isConnected)button.textContent=original;},5000);}});root.querySelectorAll('.peer-policy').forEach(button=>button.onclick=async()=>{const peer=data.items.find(item=>item.node_id===button.dataset.id);if(await editFederationPeerPolicy(peer,state))loadPeers();});root.querySelectorAll('.revoke-peer').forEach(button=>button.onclick=async()=>{if(!confirm('Отключить доверенную ноду?'))return;await api(`/api/v1/admin/federation/peers/${button.dataset.id}`,{method:'DELETE'});loadPeers();});}catch(problem){root.textContent=problem.message;}};
   form.querySelector('.accept-invitation').onclick=async()=>{error.textContent='';const result=form.querySelector('.pairing-result'),button=form.querySelector('.accept-invitation'),code=form.elements.invitation_code.value.trim();if(!code){result.textContent='Вставьте код приглашения.';return;}button.disabled=true;result.textContent='Проверяем ноду и устанавливаем доверие…';try{const paired=await api('/api/v1/admin/federation/accept',{method:'POST',body:JSON.stringify({code})});form.elements.invitation_code.value='';result.textContent=`✓ Подключена ${paired.endpoint}`;await loadPeers();}catch(problem){result.textContent=`✕ ${problem.message}`;}finally{button.disabled=false;}};
   loadInvitations();loadPeers();
   form.onsubmit=async event=>{event.preventDefault();error.textContent='';try{state=await api('/api/v1/admin/federation',{method:'PUT',body:JSON.stringify({enabled:form.elements.enabled.checked,export_policy:form.elements.export_policy.value,selected_albums:selectedAlbums(),selected_collections:selectedCollections(),endpoints:endpoints()})});dialog.close();showWebSettings();}catch(problem){error.textContent=problem.message;}};
@@ -498,18 +499,21 @@ async function manageUsers(){
 async function showListeningStatistics(admin){
   const tracker=listeningTracker;
   const dialog=document.createElement('dialog');dialog.className='stats-dialog';
-  dialog.innerHTML=`<div class="stats-shell"><div class="stats-head"><div><div class="dialog-title">${admin?'Использование сервера':'Моя статистика'}</div><small>История и измеренное время</small></div><button class="stats-close" aria-label="Закрыть">×</button></div><label>Период измеренного времени <select class="listening-period"><option value="7">7 дней</option><option value="30">30 дней</option><option value="all">Всё время</option></select></label>${admin?'':'<label class="settings-check"><input class="listening-enabled" type="checkbox" disabled><span><strong>Учитывать моё время прослушивания</strong><small>По умолчанию выключено. Поддерживаются WEB и Android.</small></span></label><button class="secondary clear-listening" disabled>Очистить измеренную статистику</button>'}<div class="error listening-error"></div><button class="secondary refresh-statistics">Обновить</button><div class="stats-content">Загрузка…</div></div>`;
+  dialog.innerHTML=`<div class="stats-shell"><div class="stats-head"><div><div class="dialog-title">${admin?'Использование сервера':'Моя статистика'}</div><small>История и измеренное время</small></div><button class="stats-close" aria-label="Закрыть">×</button></div><label>Период измеренного времени <select class="listening-period"><option value="7">7 дней</option><option value="30">30 дней</option><option value="all">Всё время</option></select></label>${admin?'':'<label class="settings-check"><input class="listening-enabled" type="checkbox" disabled><span><strong>Учитывать моё время прослушивания</strong><small>По умолчанию выключено. Поддерживаются WEB и Android.</small></span></label><label class="settings-check"><input class="taste-enabled" type="checkbox" disabled><span><strong>Учитывать прослушивания в Моей волне</strong><small>Пробный режим: длительное прослушивание и повторы за последние 30 дней. Нужен включённый учёт времени. Короткие включения не считаются дизлайком.</small></span></label><p class="settings-hint taste-summary"></p><div class="taste-preview"></div><button class="secondary clear-listening" disabled>Очистить измеренную статистику</button>'}<div class="error listening-error"></div><button class="secondary refresh-statistics">Обновить</button><div class="stats-content">Загрузка…</div></div>`;
   const abort=new AbortController();document.body.append(dialog);dialog.showModal();
   dialog.querySelector('.stats-close').onclick=()=>dialog.close();dialog.addEventListener('close',()=>{abort.abort();dialog.remove();});
   const refresh=dialog.querySelector('.refresh-statistics');
   const period=dialog.querySelector('.listening-period'),enabled=dialog.querySelector('.listening-enabled'),clear=dialog.querySelector('.clear-listening');
+  const tasteToggle=dialog.querySelector('.taste-enabled');
   let generation=0;
   const load=async()=>{
-    const token=++generation;refresh.disabled=true;period.disabled=true;if(enabled)enabled.disabled=true;if(clear)clear.disabled=true;
+    const token=++generation;refresh.disabled=true;period.disabled=true;if(enabled)enabled.disabled=true;if(clear)clear.disabled=true;if(tasteToggle)tasteToggle.disabled=true;
     try{
-      const [data,measured]=await Promise.all([api(admin?'/api/v1/admin/usage':'/api/v1/statistics/me',{signal:abort.signal}),api((admin?'/api/v1/admin/listening':'/api/v1/statistics/listening')+'?period='+period.value,{signal:abort.signal})]);
+      const [data,measured,taste]=await Promise.all([api(admin?'/api/v1/admin/usage':'/api/v1/statistics/me',{signal:abort.signal}),api((admin?'/api/v1/admin/listening':'/api/v1/statistics/listening')+'?period='+period.value,{signal:abort.signal}),admin?null:api('/api/v1/statistics/taste',{signal:abort.signal})]);
       if(!dialog.isConnected||token!==generation||tracker!==listeningTracker)return;
       if(enabled){enabled.checked=measured.settings.enabled;enabled.disabled=false;clear.disabled=false;tracker?.configure(measured.settings);}
+      if(tasteToggle){tasteToggle.checked=taste.enabled;tasteToggle.disabled=false;dialog.querySelector('.taste-summary').textContent=taste.recommendations_enabled===false?'Рекомендации отключены на сервере: профиль сейчас не влияет на волну.':taste.enabled?(taste.collecting?`Треков с длительным прослушиванием в профиле: ${taste.tracks.length}. Изменения применяются к будущим трекам волны.`:'Включите учёт времени, чтобы профиль влиял на волну.'):'Влияние прослушиваний на волну выключено.';}
+      if(tasteToggle)dialog.querySelector('.taste-preview').innerHTML=taste.enabled&&taste.collecting&&taste.tracks.length?`<div class="stats-section"><h3>В основе вашего профиля</h3>${taste.tracks.slice(0,5).map(track=>`<div class="stats-lines"><span>${escapeHtml(track.title||'Трек')} — ${escapeHtml(track.artist||'Неизвестный исполнитель')}</span><strong>${Number(track.long_listens)||0}</strong></div>`).join('')}<p class="settings-hint">Справа — число длительных прослушиваний. Это признаки интереса, а не точная оценка вкуса.</p></div>`:'';
       dialog.querySelector('.stats-content').innerHTML=measuredStatisticsHtml(measured,admin)+(admin?administrativeUsageHtml(data):personalStatisticsHtml(data));
       dialog.querySelector('.stats-head small').textContent=`Обновлено ${new Date(data.generated_at).toLocaleString('ru-RU')}`;
     }catch(error){if(token===generation&&error.name!=='AbortError'&&dialog.isConnected)dialog.querySelector('.stats-content').innerHTML=`<div class="error">${escapeHtml(error.message)}</div>`;}
@@ -520,6 +524,12 @@ async function showListeningStatistics(admin){
     enabled.disabled=true;const error=dialog.querySelector('.listening-error');error.textContent='';
     if(!enabled.checked)tracker?.stop();
     try{const settings=await api('/api/v1/statistics/settings',{method:'PUT',body:JSON.stringify({enabled:enabled.checked}),signal:abort.signal});if(tracker!==listeningTracker)return;tracker?.start();tracker?.configure(settings);await load();}
+    catch(problem){if(problem.name!=='AbortError'){error.textContent=problem.message;await load();}}
+  };
+  if(tasteToggle)tasteToggle.onchange=async()=>{
+    if(tracker!==listeningTracker){dialog.close();return;}
+    tasteToggle.disabled=true;const error=dialog.querySelector('.listening-error');error.textContent='';
+    try{await api('/api/v1/statistics/taste',{method:'PUT',body:JSON.stringify({enabled:tasteToggle.checked}),signal:abort.signal});if(tracker!==listeningTracker)return;await load();}
     catch(problem){if(problem.name!=='AbortError'){error.textContent=problem.message;await load();}}
   };
   if(clear)clear.onclick=async()=>{
@@ -618,7 +628,6 @@ async function renderCurrentView() {
   if(activeView==='overview')return loadOverview();
   if(activeView==='not-found'){const root=document.querySelector('#catalog-content');root.innerHTML=`<section class="route-not-found"><strong>404</strong><h2>Такой страницы нет</h2><p>${escapeHtml(unknownRoutePath||location.pathname)}</p><button class="primary">Перейти в библиотеку</button></section>`;root.querySelector('button').onclick=()=>switchView('liked');return;}
   if(activeView==='wave')return loadWaveView();
-  if(activeView==='discovery')return loadDiscoveryView();
   if(['tracks','liked','playlist'].includes(activeView)) return loadTracks();
   if(activeView==='history') return loadHistory();
   if(activeView==='playlists') return loadPlaylists();
@@ -680,7 +689,7 @@ async function loadOverview(){
   const covers=[...sections[0].items,...sections[1].items].filter(track=>track.cover_url).filter((track,index,items)=>items.findIndex(other=>other.cover_url===track.cover_url)===index).slice(0,3);
   const cover=track=>`<div class="home-card-cover cover-tone-${coverTone(track)} ${track.cover_url?'has-cover':''}" ${track.cover_url?`style="background-image:url('${escapeHtml(track.cover_url)}')"`:''}></div>`;
   const card=(track,sectionIndex,index)=>`<button class="home-card" data-section="${sectionIndex}" data-track="${index}" aria-label="Слушать: ${escapeHtml(track.title)}, ${escapeHtml(track.artist||'')}">${cover(track)}<strong>${formatTrackTitle(track.title,escapeHtml)}</strong><small>${escapeHtml(track.artist||'Неизвестный исполнитель')}</small></button>`;
-  root.innerHTML=`<div class="home-overview signal-home"><section class="home-hero"><div class="home-collage" aria-hidden="true">${covers.map(track=>cover(track)).join('')}</div><div class="home-hero-copy"><span class="home-eyebrow">В вашем ритме</span><h1>Моя волна</h1><p>Ваша музыка — в новом порядке<br>и под ваше настроение.</p><button class="home-play-main" id="wave-start" aria-label="Слушать мою волну">${icon('play')} Слушать</button><p id="wave-status" role="status" aria-live="polite"></p></div></section>${sections.map((section,i)=>`<section class="home-section"><div class="home-section-head"><h2>${section.title}</h2></div>${section.items.length?`<div class="home-card-row">${section.items.map((track,index)=>card(track,i,index)).join('')}</div>`:`<div class="home-shelf-empty">${escapeHtml(section.error||section.empty)}${section.error?'<button class="secondary home-retry">Повторить</button>':''}</div>`}</section>`).join('')}<nav class="home-more" aria-label="Ещё музыка"><button class="secondary" data-target="discovery">Открытия</button><button class="secondary" data-target="recommendations">Для вас</button></nav></div>`;
+  root.innerHTML=`<div class="home-overview signal-home"><section class="home-hero"><div class="home-collage" aria-hidden="true">${covers.map(track=>cover(track)).join('')}</div><div class="home-hero-copy"><span class="home-eyebrow">В вашем ритме</span><h1>Моя волна</h1><p>Ваша музыка — в новом порядке<br>и под ваше настроение.</p><button class="home-play-main" id="wave-start" aria-label="Слушать мою волну">${icon('play')} Слушать</button><p id="wave-status" role="status" aria-live="polite"></p></div></section>${sections.map((section,i)=>`<section class="home-section"><div class="home-section-head"><h2>${section.title}</h2></div>${section.items.length?`<div class="home-card-row">${section.items.map((track,index)=>card(track,i,index)).join('')}</div>`:`<div class="home-shelf-empty">${escapeHtml(section.error||section.empty)}${section.error?'<button class="secondary home-retry">Повторить</button>':''}</div>`}</section>`).join('')}<nav class="home-more" aria-label="Ещё музыка"><button class="secondary" data-target="recommendations">Для вас</button></nav></div>`;
   root.querySelector('#wave-start').onclick=startWavePlayback;
   root.querySelectorAll('[data-target]').forEach(button=>button.onclick=()=>switchView(button.dataset.target));
   root.querySelectorAll('.home-retry').forEach(button=>button.onclick=loadOverview);
@@ -719,7 +728,7 @@ async function loadRecognition(){
   root.innerHTML=`<div class="recognition-head"><div><strong>Распознавание музыки</strong><small>${data.enabled?'Работает в фоне после загрузки':'Сервис отключён в настройках'}</small></div><div class="recognition-head-actions"><button class="secondary" id="recognition-retry-all">Повторить ошибки</button><button class="secondary" id="recognition-scan">Найти файлы без тегов</button></div></div><div class="recognition-summary"><span><strong>${working}</strong> в работе</span><span><strong>${review}</strong> ждут решения</span><span><strong>${problems}</strong> не распознано</span><span><strong>${states.applied||0}</strong> применено</span></div><div class="recognition-bulk"><label><input type="checkbox" id="recognition-select-visible"> Выбрать показанные</label><span id="recognition-selected">Выбрано: 0</span><button class="primary" data-bulk="apply" disabled>Применить варианты</button><button class="secondary" data-bulk="metadata" disabled>Общие метаданные</button><button class="secondary" data-bulk="retry" disabled>Повторить</button><button class="secondary" data-bulk="ignore" disabled>Убрать</button></div><div class="recognition-filters"><button class="active" data-filter="all">Все</button><button data-filter="working">В работе</button><button data-filter="unresolved">Не найдено</button><button data-filter="review">Низкая уверенность</button><button data-filter="cover">Без обложки</button></div><div class="recognition-list">${data.items.length?data.items.map(item=>{
     const state={queued:'Ожидает',processing:'Распознаётся',retry:'Повторим позже',unmatched:'Не найдено',failed:'Ошибка',ignored:'Отклонено',applied:'Распознано'}[item.status]||'Нужно подтверждение';
     const options=item.candidates.map((candidate,index)=>`<option value="${index}">${escapeHtml(candidate.artist)} — ${escapeHtml(candidate.title)}${candidate.album?` · ${escapeHtml(candidate.album)}`:''}${candidate.year?` · ${candidate.year}`:''} · ${Math.round(candidate.confidence*100)}%</option>`).join('');
-    return `<article class="recognition-item" data-id="${item.id}" data-status="${item.status}" data-cover="${item.cover_url?'1':'0'}"><input class="recognition-select" type="checkbox" aria-label="Выбрать ${escapeHtml(item.filename)}"><div><strong>${escapeHtml(item.filename)}</strong><small>Сейчас: ${escapeHtml(item.artist)} — ${escapeHtml(item.title)}${item.album?` · ${escapeHtml(item.album)}`:''}${item.year?` · ${item.year}`:''} · ${duration(item.duration_seconds)}</small></div>${item.status==='review'?`<select class="recognition-choice">${options}</select>`:`<div class="recognition-state">${escapeHtml(item.status==='applied'&&!item.cover_url?'Распознано, но обложка не найдена':state)}${item.error?` · ${escapeHtml(item.error)}`:''}</div>`}<div class="recognition-actions">${item.status==='review'?'<button class="primary recognition-apply">Применить</button>':''}${['failed','unmatched','ignored'].includes(item.status)?'<button class="secondary recognition-retry">Повторить</button>':''}<button class="secondary recognition-manual">Ввести вручную</button>${item.status!=='applied'?'<button class="secondary recognition-ignore">Убрать</button>':''}</div></article>`;
+    return `<article class="recognition-item" data-id="${item.id}" data-status="${item.status}" data-cover="${item.cover_url?'1':'0'}"><input class="recognition-select" type="checkbox" aria-label="Выбрать ${escapeHtml(item.filename)}"><div><strong>${escapeHtml(item.filename)}</strong><small>Сейчас: ${escapeHtml(item.artist)} — ${escapeHtml(item.title)}${item.album?` · ${escapeHtml(item.album)}`:''}${item.year?` · ${item.year}`:''} · ${duration(item.duration_seconds)}</small></div>${item.status==='review'?`<select class="recognition-choice">${options}</select>`:`<div class="recognition-state">${escapeHtml(item.status==='applied'&&!item.cover_url?'Распознано, но обложка не найдена':state)}${item.error?` · ${escapeHtml(item.error)}`:''}</div>`}<div class="recognition-actions">${item.status==='review'?'<button class="primary recognition-apply">Применить</button>':''}${['failed','unmatched','ignored'].includes(item.status)?'<button class="secondary recognition-retry">Повторить</button>':''}<button class="secondary recognition-manual">Ввести вручную</button><button class="secondary recognition-ignore" title="Убрать из списка; файл останется в медиатеке">Убрать</button></div></article>`;
   }).join(''):'<div class="empty">Треков, требующих внимания, нет.</div>'}</div>`;
   root.querySelector('#recognition-scan').onclick=async()=>{await api('/api/v1/recognition/scan',{method:'POST',body:'{}'});setTimeout(loadRecognition,700);};
   root.querySelector('#recognition-retry-all').onclick=async()=>{const result=await api('/api/v1/recognition/retry-all',{method:'POST',body:'{}'});alert(`Поставлено в очередь: ${result.queued}`);loadRecognition();};
@@ -728,12 +737,22 @@ async function loadRecognition(){
   root.querySelector('#recognition-select-visible').onchange=event=>{root.querySelectorAll('.recognition-item:not([hidden]) .recognition-select').forEach(box=>box.checked=event.target.checked);updateSelection();};
   root.querySelectorAll('.recognition-filters button').forEach(button=>button.onclick=()=>{root.querySelectorAll('.recognition-filters button').forEach(item=>item.classList.toggle('active',item===button));root.querySelectorAll('.recognition-item').forEach(row=>{const filter=button.dataset.filter,status=row.dataset.status;row.hidden=filter==='working'?!['queued','processing','retry'].includes(status):filter==='unresolved'?!['unmatched','failed','ignored'].includes(status):filter==='review'?status!=='review':filter==='cover'?row.dataset.cover==='1':false;});root.querySelector('#recognition-select-visible').checked=false;});
   const selectedIds=()=>[...root.querySelectorAll('.recognition-select:checked')].map(box=>Number(box.closest('.recognition-item').dataset.id));
-  root.querySelectorAll('[data-bulk]').forEach(button=>button.onclick=async()=>{const ids=selectedIds(),action=button.dataset.bulk;if(action==='metadata')return bulkRecognitionMetadata(ids);if(!confirm(`${action==='apply'?'Применить первые предложенные варианты':action==='retry'?'Повторить распознавание': 'Убрать из списка'} для ${ids.length} треков?`))return;const result=await api('/api/v1/recognition/bulk',{method:'POST',body:JSON.stringify({ids,action})});alert(`Обработано: ${result.updated}${result.skipped?` · пропущено: ${result.skipped}`:''}`);loadRecognition();});
+  root.querySelectorAll('[data-bulk]').forEach(button=>button.onclick=async()=>{
+    const ids=selectedIds(),action=button.dataset.bulk,userId=sessionUser?.id;
+    if(action==='metadata')return bulkRecognitionMetadata(ids);
+    if(!confirm(`${action==='apply'?'Применить первые предложенные варианты':action==='retry'?'Повторить распознавание': 'Убрать из списка'} для ${ids.length} треков?`))return;
+    root.querySelectorAll('[data-bulk]').forEach(item=>item.disabled=true);
+    try{
+      const result=await submitRecognitionBulk(api,ids,action);
+      if(sessionUser?.id!==userId||activeView!=='recognition')return;
+      await loadRecognition();showToast(`Обработано: ${result.updated}${result.skipped?` · пропущено: ${result.skipped}`:''}`,{kind:'success'});
+    }catch(error){if(sessionUser?.id===userId&&activeView==='recognition'){showToast(error.message,{kind:'error'});await loadRecognition();}}
+  });
   root.querySelectorAll('.recognition-item').forEach((row,index)=>{const id=row.dataset.id,choice=row.querySelector('.recognition-choice'),item=data.items[index];const call=async(action,body={})=>{await api(`/api/v1/recognition/${id}/${action}`,{method:'POST',body:JSON.stringify(body)});await loadRecognition();};row.querySelector('.recognition-apply')?.addEventListener('click',()=>call('apply',{candidate:Number(choice.value)}));row.querySelector('.recognition-ignore')?.addEventListener('click',()=>call('ignore'));row.querySelector('.recognition-retry')?.addEventListener('click',()=>call('retry'));row.querySelector('.recognition-manual')?.addEventListener('click',()=>manualRecognition(item,call));});
 }
 
 function bulkRecognitionMetadata(ids){
-  const dialog=document.createElement('dialog');dialog.innerHTML=`<form class="edit-form"><div class="dialog-title">Общие метаданные · ${ids.length} треков</div><small class="settings-hint">Заполненные поля заменят значения у всех выбранных треков. Пустые останутся без изменений.</small><label>Исполнитель<input name="artist"></label><label>Альбом<input name="album"></label><div class="form-row"><label>Жанр<input name="genre"></label><label>Год<input name="year" type="number" min="1000" max="9999"></label></div><div class="error"></div><div class="dialog-actions"><button type="button" class="secondary bulk-cancel">Отмена</button><button class="primary">Применить</button></div></form>`;document.body.append(dialog);dialog.showModal();dialog.querySelector('.bulk-cancel').onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());dialog.querySelector('form').onsubmit=async event=>{event.preventDefault();const error=event.currentTarget.querySelector('.error'),fields=Object.fromEntries(new FormData(event.currentTarget));try{const result=await api('/api/v1/recognition/bulk',{method:'POST',body:JSON.stringify({ids,action:'metadata',fields})});dialog.close();alert(`Обновлено: ${result.updated}`);loadRecognition();}catch(problem){error.textContent=problem.message;}};
+  const dialog=document.createElement('dialog');dialog.innerHTML=`<form class="edit-form"><div class="dialog-title">Общие метаданные · ${ids.length} треков</div><small class="settings-hint">Заполненные поля заменят значения у всех выбранных треков. Пустые останутся без изменений.</small><label>Исполнитель<input name="artist"></label><label>Альбом<input name="album"></label><div class="form-row"><label>Жанр<input name="genre"></label><label>Год<input name="year" type="number" min="1000" max="9999"></label></div><div class="error"></div><div class="dialog-actions"><button type="button" class="secondary bulk-cancel">Отмена</button><button class="primary">Применить</button></div></form>`;document.body.append(dialog);dialog.showModal();dialog.querySelector('.bulk-cancel').onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());dialog.querySelector('form').onsubmit=async event=>{event.preventDefault();const error=event.currentTarget.querySelector('.error'),fields=Object.fromEntries(new FormData(event.currentTarget));try{const result=await submitRecognitionBulk(api,ids,'metadata',fields);dialog.close();alert(`Обновлено: ${result.updated}`);loadRecognition();}catch(problem){error.textContent=problem.message;}};
 }
 
 function manualRecognition(item,save){
@@ -790,7 +809,7 @@ function applyConnectState(state){
   const remoteBefore=connectRemoteActive();
   connectStateReceivedAt=Date.now();updateConnectIndicator(state);if(!connectRemoteActive()){connectRemoteTrack=null;connectRemoteTrackId='';if(remoteBefore)renderLocalPlaybackState();return;}
   if(!handlingConnectCommand)cancelMediaPreparation();
-  if((waveMode||discoveryMode)&&!connectPreparing){document.querySelector('#player')?.pause();discoveryMode=null;stopWave();}
+  if((waveMode)&&!connectPreparing){document.querySelector('#player')?.pause();stopWave();}
   if(activeView==='wave'||activeView==='overview')renderWaveStatus();
   const toggle=document.querySelector('#toggle');if(toggle){toggle.textContent=state?.playing?'❚❚':'▶';toggle.title=state?.playing?'Пауза':'Воспроизвести';}
   document.querySelector('#shuffle')?.classList.toggle('active',Boolean(state?.shuffle));
@@ -817,7 +836,7 @@ function renderLocalPlaybackState(){
 
 async function handleConnectCommand(command){
   const player=document.querySelector('#player'),payload=command.payload||{};
-  if(command.action==='deactivate'){cancelMediaPreparation();player?.pause();discoveryMode=null;stopWave();return{success:true,result:{state:connectPlaybackState()}};}
+  if(command.action==='deactivate'){cancelMediaPreparation();player?.pause();stopWave();return{success:true,result:{state:connectPlaybackState()}};}
   if(command.action==='activate'){
     try{
       if(payload.position_seconds!=null){const position=Math.max(0,Math.min(player.duration||Infinity,Number(payload.position_seconds)||0));player.currentTime=position;await waitForPlayback(()=>!player.seeking&&Math.abs(player.currentTime-position)<1);}
@@ -856,7 +875,6 @@ async function handleConnectCommand(command){
       return{success:true,result:{state:connectPlaybackState()}};
     }catch(error){if(preparation===connectPreparationGeneration){connectPreparing=false;player.pause();}throw error;}finally{handlingConnectCommand=false;}
   }
-  if(discoveryMode)return{success:false,result:{error:'«Открытия» играют только в этом браузере'}};
   if(command.action==='play'){await player.play();return{success:true,result:{state:connectPlaybackState()}};}
   if(command.action==='pause'){cancelMediaPreparation();player.pause();return{success:true,result:{state:connectPlaybackState()}};}
   if(command.action==='next'||command.action==='previous'){
@@ -885,7 +903,6 @@ async function setupConnect(){
 }
 
 async function showConnectDevices(){
-  if(discoveryMode){alert('«Открытия» сейчас играют только в этом браузере');return;}
   if(waveClient.inFlight){alert('Дождись завершения переключения волны');return;}
 
   const dialog=document.createElement('dialog');dialog.className='connect-dialog';dialog.innerHTML=`<section class="stats-shell"><div class="stats-head"><div><div class="dialog-title">Слушать на…</div><small>Устройства аккаунта в сети</small></div><button class="stats-close" aria-label="Закрыть">×</button></div><div class="connect-devices">Загрузка…</div></section>`;document.body.append(dialog);dialog.showModal();dialog.querySelector('.stats-close').onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove());
@@ -920,9 +937,9 @@ function setupPlayer() {
   toggle.onclick=()=>{ enableWebAudio();if(connectRemoteActive())return connectClient.command(connectState?.playing?'pause':'play').catch(error=>alert(error.message));if(currentIndex<0&&queue.length) return playTrack(0);toggleLocalPlayback(); };
   document.querySelector('#previous').onclick=()=>connectRemoteActive()?connectClient.command('previous').catch(error=>alert(error.message)):advanceTrack(-1);
   document.querySelector('#next').onclick=()=>connectRemoteActive()?connectClient.command('next').catch(error=>alert(error.message)):advanceTrack(1);
-  document.querySelector('#player-dislike').onclick=dislikeCurrentDiscovery;
-  document.querySelector('#shuffle').onclick=()=>{if(waveMode||discoveryMode)return;const next=!(connectRemoteActive()?connectState?.shuffle:shuffleEnabled);if(connectRemoteActive())return connectClient.command('set_shuffle',{enabled:next}).catch(error=>alert(error.message));shuffleEnabled=next;if(shuffleEnabled)shuffleNavigator.reset(queue.length,currentIndex);else shuffleNavigator.clear();document.querySelector('#shuffle').classList.toggle('active',shuffleEnabled);document.querySelector('#shuffle').setAttribute('aria-pressed',String(shuffleEnabled));scheduleAudioPrefetch();scheduleStateSave();};
-  document.querySelector('#repeat').onclick=()=>{if(waveMode||discoveryMode)return;const current=connectRemoteActive()?connectState?.repeat_mode:repeatMode;const next=current==='off'?'all':current==='all'?'one':'off';if(connectRemoteActive())return connectClient.command('set_repeat',{mode:next}).catch(error=>alert(error.message));repeatMode=next;const button=document.querySelector('#repeat');button.classList.toggle('active',repeatMode!=='off');setRepeatIcon(button,repeatMode);button.title={off:'Повтор выключен',all:'Повтор очереди',one:'Повтор трека'}[repeatMode];button.setAttribute('aria-label',button.title);button.setAttribute('aria-pressed',String(repeatMode!=='off'));scheduleStateSave();};
+  document.querySelector('#player-dislike').onclick=()=>{const track=queue[currentIndex];if(waveMode&&track)return toggleWaveDislike(track);};
+  document.querySelector('#shuffle').onclick=()=>{if(waveMode)return;const next=!(connectRemoteActive()?connectState?.shuffle:shuffleEnabled);if(connectRemoteActive())return connectClient.command('set_shuffle',{enabled:next}).catch(error=>alert(error.message));shuffleEnabled=next;if(shuffleEnabled)shuffleNavigator.reset(queue.length,currentIndex);else shuffleNavigator.clear();document.querySelector('#shuffle').classList.toggle('active',shuffleEnabled);document.querySelector('#shuffle').setAttribute('aria-pressed',String(shuffleEnabled));scheduleAudioPrefetch();scheduleStateSave();};
+  document.querySelector('#repeat').onclick=()=>{if(waveMode)return;const current=connectRemoteActive()?connectState?.repeat_mode:repeatMode;const next=current==='off'?'all':current==='all'?'one':'off';if(connectRemoteActive())return connectClient.command('set_repeat',{mode:next}).catch(error=>alert(error.message));repeatMode=next;const button=document.querySelector('#repeat');button.classList.toggle('active',repeatMode!=='off');setRepeatIcon(button,repeatMode);button.title={off:'Повтор выключен',all:'Повтор очереди',one:'Повтор трека'}[repeatMode];button.setAttribute('aria-label',button.title);button.setAttribute('aria-pressed',String(repeatMode!=='off'));scheduleStateSave();};
   player.onplay=()=>{ setIcon(toggle,'pause'); toggle.title='Пауза'; toggle.setAttribute('aria-label','Пауза'); if('mediaSession' in navigator)navigator.mediaSession.playbackState='playing'; updatePlayingState();scheduleAudioPrefetch();scheduleStateSave(); };
   player.onpause=()=>{ if(!webMediaPreparing){setIcon(toggle,'play');toggle.title='Воспроизвести';toggle.setAttribute('aria-label','Воспроизвести');}if('mediaSession' in navigator)navigator.mediaSession.playbackState='paused'; updatePlayingState();cancelAudioPrefetch();scheduleStateSave(); };
   for(const event of ['playing','waiting','stalled','seeking','seeked'])player.addEventListener(event,scheduleStateSave);
@@ -930,7 +947,7 @@ function setupPlayer() {
   player.onerror=()=>handleWebMediaError(player);
   clearInterval(webStallTimer);webStallGuard.reset();
   webStallTimer=setInterval(()=>checkWebMediaStall(),1000);
-  player.ontimeupdate=()=>{ if(connectRemoteActive()||!player.duration)return; seek.value=String(Math.round(player.currentTime/player.duration*1000)); document.querySelector('#elapsed').textContent=duration(player.currentTime);if(Date.now()-lastPositionSave>3000){lastPositionSave=Date.now();if(!waveMode&&!discoveryMode&&!queue[currentIndex]?.external_preview)localStorage.setItem('music-position',String(player.currentTime));updateMediaPosition();scheduleStateSave();} };
+  player.ontimeupdate=()=>{ if(connectRemoteActive()||!player.duration)return; seek.value=String(Math.round(player.currentTime/player.duration*1000)); document.querySelector('#elapsed').textContent=duration(player.currentTime);if(Date.now()-lastPositionSave>3000){lastPositionSave=Date.now();if(!waveMode&&!queue[currentIndex]?.external_preview)localStorage.setItem('music-position',String(player.currentTime));updateMediaPosition();scheduleStateSave();} };
   player.onloadedmetadata=()=>{ if(!connectRemoteActive())document.querySelector('#total').textContent=duration(player.duration); };
   seek.oninput=()=>{const position=Number(seek.value)/1000*(connectRemoteActive()?Number(connectState?.duration_seconds||0):player.duration);if(connectRemoteActive())connectClient.command('seek',{position_seconds:position}).catch(()=>{});else if(player.duration)player.currentTime=position;};
   volume.oninput=()=>{localStorage.setItem('music-volume',volume.value);if(connectRemoteActive())connectClient.command('set_volume',{volume:Number(volume.value)}).catch(()=>{});else if(audioGain)applyWebGain();else player.volume=Number(volume.value);};
@@ -939,15 +956,6 @@ function setupPlayer() {
 
 function handleWebMediaError(player){
   const failed=queue[currentIndex];if(!failed||webMediaPreparing||connectPreparing||connectRemoteActive())return;
-  if(failed.discovery_external){
-    playbackFailures.add(failed.id);
-    setMediaStatus('Hitmos не отвечает — ищем следующий трек');
-    clearTimeout(playbackErrorTimer);
-    playbackErrorTimer=setTimeout(()=>{
-      if(queue[currentIndex]===failed&&!webMediaPreparing&&!connectRemoteActive())advanceTrack(1,true);
-    },250);
-    return;
-  }
   if(tryCompatibleSource(failed,player))return;
   const key=audioCacheKey(failed),cached=audioCache.get(key),decision=audioRecoveryDecision({usingCache:Boolean(activeBlobUrl),cachedCopy:Boolean(cached),attempted:blobFallbackTrackId===failed.id});
   if(decision!=='skip'){
@@ -963,14 +971,13 @@ function handleWebMediaError(player){
 function checkWebMediaStall(now=Date.now()){
   const player=document.querySelector('#player'),track=queue[currentIndex];
   const stuck=webStallGuard.check({key:track?.id+'\n'+player?.getAttribute('src'),position:Number(player?.currentTime)||0,
-    active:Boolean((track?.remote||track?.discovery_external)&&!activeBlobUrl&&!player?.paused&&!player?.ended&&!player?.seeking&&!webMediaPreparing&&!connectPreparing&&!connectRemoteActive()),waiting:player?.readyState<3},now);
+    active:Boolean((track?.remote||track?.external_preview)&&!activeBlobUrl&&!player?.paused&&!player?.ended&&!player?.seeking&&!webMediaPreparing&&!connectPreparing&&!connectRemoteActive()),waiting:player?.readyState<3},now);
   if(!stuck)return;
   setMediaStatus('Удалённый источник не отвечает');player.pause();handleWebMediaError(player);
 }
 
 function advanceTrack(direction,automatic=false){
   if(waveMode)return moveWave(direction);
-  if(discoveryMode)return advanceDiscovery(direction);
   if(!queue.length)return;
   const playable=(track,index)=>index!==currentIndex&&track.stream_available!==false&&!playbackFailures.has(track.id);
   if(shuffleEnabled&&queue.length>1){const available=index=>playable(queue[index],index),wrap=repeatMode==='all'||!automatic,index=direction<0?shuffleNavigator.previous(queue.length,currentIndex,available):shuffleNavigator.next(queue.length,currentIndex,available,wrap);if(index>=0)return playTrack(index,true);return;}
@@ -985,7 +992,7 @@ function tryCompatibleSource(track,player){
   if(!mediaPlaybackClient.rejectCodec(track.id,selection.codec))return false;
   const position=Math.max(0,Number(player.currentTime)||0);
   audioCache.delete(selection.cache_key);mediaSelections.delete(track.id);
-  playTrack(currentIndex,true,true,{position,wave:waveMode,discovery:Boolean(discoveryMode)});
+  playTrack(currentIndex,true,true,{position,wave:waveMode});
   return true;
 }
 function toggleLocalPlayback(){
@@ -1032,14 +1039,13 @@ function scheduleAudioPrefetch(){
 function rememberMediaSelection(track,selection){mediaSelections.set(track.id,selection);if(mediaSelections.size>512){for(const id of mediaSelections.keys()){if(id!==queue[currentIndex]?.id){mediaSelections.delete(id);break;}}}}
 function selectAudioSource(track){if(track.external_preview){activeBlobUrl='';return streamUrl(track);}const key=audioCacheKey(track);activeBlobUrl=audioCache.get(key)||'';audioCache.pin(key);return activeBlobUrl||streamUrl(track);}
 
-function scheduleStateSave(){if(androidSettingsPortal)return;clearTimeout(stateSaveTimer);if(discoveryMode)return;if(waveMode)saveWavePosition();if(connectPreparing||webMediaPreparing||queue[currentIndex]?.external_preview)return;stateSaveTimer=setTimeout(()=>{if(connectPreparing||webMediaPreparing)return;const state=connectPlaybackState();if(!waveMode)api('/api/v1/playback-state',{method:'PUT',body:JSON.stringify(state)}).catch(()=>{});if(connectClient?.enabled&&!connectRemoteActive())connectClient.updateState(state).catch(()=>{});},500);}
+function scheduleStateSave(){if(androidSettingsPortal)return;clearTimeout(stateSaveTimer);if(waveMode)saveWavePosition();if(connectPreparing||webMediaPreparing||queue[currentIndex]?.external_preview)return;stateSaveTimer=setTimeout(()=>{if(connectPreparing||webMediaPreparing)return;const state=connectPlaybackState();if(!waveMode)api('/api/v1/playback-state',{method:'PUT',body:JSON.stringify(state)}).catch(()=>{});if(connectClient?.enabled&&!connectRemoteActive())connectClient.updateState(state).catch(()=>{});},500);}
 
 async function playTrack(index,shuffleNavigation=false,playNow=true,options={}) {
   if(androidSettingsPortal&&playNow)location.href='familymusic-settings:preview';
   if(!queue.length || index<0||index>=queue.length||connectPreparing&&!options.connect) return false;
   if(connectRemoteActive()&&!handlingConnectCommand){if(!options.restore)connectClient.transfer(connectClient.deviceId,{...connectPlaybackState(index),playing:true}).catch(error=>alert(error.message));return false;}
   if((waveMode||waveClient.pending)&&!options.wave&&!options.restore&&!shuffleNavigation)stopWave();
-  if(!options.discovery)discoveryMode=null;
   currentIndex=index;
   const track=queue[index], player=document.querySelector('#player');
   if(shuffleEnabled&&!shuffleNavigation)shuffleNavigator.reset(queue.length,index);
@@ -1070,7 +1076,7 @@ async function playTrack(index,shuffleNavigation=false,playNow=true,options={}) 
   blobFallbackTrackId='';player.src=selectAudioSource(track);audioCache.evict();
   if(waveMode)waveMediaTrackId=track.id;
   applyWebGain();
-  if(!track.external_preview&&!waveMode&&!discoveryMode){localStorage.setItem('music-track-id',track.id);localStorage.setItem('music-position',String(Number(options.position)||0));}
+  if(!track.external_preview&&!waveMode){localStorage.setItem('music-track-id',track.id);localStorage.setItem('music-position',String(Number(options.position)||0));}
   if(!androidSettingsPortal&&!options.restore&&!track.remote&&!track.external_preview)api('/api/v1/history',{method:'POST',body:JSON.stringify({track_id:track.id})}).catch(()=>{});
   scheduleStateSave();
   if(webMediaPlayIntent)safePlay(player);else{player.pause();player.load();}
@@ -1098,24 +1104,18 @@ async function restorePlayer(){
 
 function updatePlayerLike(track){
   const dislike=document.querySelector('#player-dislike');
-  if(dislike){dislike.hidden=!(track?.discovery_external||waveMode&&track&&!track.remote);dislike.title=track?.disliked?'Отменить дизлайк':'Не рекомендовать';dislike.setAttribute('aria-label',dislike.title);dislike.classList.toggle('selected',Boolean(track?.disliked));dislike.setAttribute('aria-pressed',String(Boolean(track?.disliked)));}
-  const source = document.querySelector('#discovery-track-source');
-  if (source) {
-    source.hidden = !discoveryMode || !track;
-    source.textContent = source.hidden ? '' : track.discovery_external ? 'Находка · Hitmos' : 'Библиотека';
-  }
+  if(dislike){dislike.hidden=!(waveMode&&track&&!track.remote);dislike.title=track?.disliked?'Отменить дизлайк':'Не рекомендовать';dislike.setAttribute('aria-label',dislike.title);dislike.classList.toggle('selected',Boolean(track?.disliked));dislike.setAttribute('aria-pressed',String(Boolean(track?.disliked)));}
   const button=document.querySelector('#player-like');if(!button)return;
-  button.classList.toggle('liked',Boolean(track?.liked));button.textContent=track?.liked?'♥':'♡';button.disabled=!track||Boolean(track.external_preview&&!track.discovery_external)||Boolean(track?.savingLike);button.title=track?.discovery_external?'Сохранить в библиотеку и в «Мне нравится»':track?.external_preview?'Сначала добавьте трек':'Мне нравится';
+  button.classList.toggle('liked',Boolean(track?.liked));button.textContent=track?.liked?'♥':'♡';button.disabled=!track||Boolean(track.external_preview)||Boolean(track?.savingLike);button.title=track?.external_preview?'Сначала добавьте трек':'Мне нравится';
   button.setAttribute('aria-label',track?.liked?'Убрать из Мне нравится':'Добавить в Мне нравится');button.setAttribute('aria-pressed',String(Boolean(track?.liked)));
 }
 
 async function toggleCurrentLike(){
   const track=connectRemoteActive()?connectRemoteTrack:queue[currentIndex];if(!track)return;
-  if(track.discovery_external)return toggleDiscoveryLike(track);
   if(track.external_preview)return alert('Сначала добавьте трек в свою библиотеку.');
   const next=!track.liked;
   try{
-    await api(track.remote||remote?`/api/v1/federation/like?ref=${encodeURIComponent(track.remote_ref)}`:`/api/v1/tracks/${track.id}/like`,{method:next?'PUT':'DELETE'});
+    await api(track.remote?`/api/v1/federation/like?ref=${encodeURIComponent(track.remote_ref)}`:`/api/v1/tracks/${track.id}/like`,{method:next?'PUT':'DELETE'});
     queue.filter(item=>item.id===track.id).forEach(item=>item.liked=next);
     displayedTracks.filter(item=>item.id===track.id).forEach(item=>item.liked=next);
     updatePlayerLike(track);
@@ -1149,7 +1149,6 @@ function updateMediaPosition(){
 
 function updatePlayingState() {
   if (activeView === 'wave' || activeView === 'overview') renderWaveStatus();
-  if (activeView === 'discovery') renderDiscoveryStatus();
   const player=document.querySelector('#player');
   const currentId=queue[currentIndex]?.id;
   document.querySelectorAll('.track').forEach(row=>{
@@ -1177,7 +1176,7 @@ function setQueueOpen(open){
 function renderQueue(){
   const list=document.querySelector('#queue-list'),count=document.querySelector('#queue-count');
   if(!list||!count)return;
-  if(waveMode||discoveryMode){count.textContent=discoveryMode?'Открытия':'Волна';list.innerHTML='<div class="queue-empty">Продолжение подбирает сервер</div>';return;}
+  if(waveMode){count.textContent='Волна';list.innerHTML='<div class="queue-empty">Продолжение подбирает сервер</div>';return;}
   count.textContent=queue.length?`${queue.length} треков`:'';
   if(!queue.length){list.innerHTML='<div class="queue-empty">Очередь пуста</div>';return;}
   list.innerHTML=queue.map((track,index)=>`<article class="queue-item ${index===currentIndex?'current':''}" data-index="${index}">
@@ -1240,7 +1239,6 @@ function stopWave() {
 
 async function applyWaveSession(session, playNow, position = 0, options = {}) {
   if (!session) return;
-  discoveryMode = null;
   waveMode = true;
   waveMediaTrackId = null;
   clearTimeout(stateSaveTimer);
@@ -1323,127 +1321,6 @@ function renderWaveStatus() {
   cover.textContent = track?.cover_url ? '' : '♫';
 }
 
-async function fetchDiscoveryBatch(mode) {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const { items } = await api('/api/v1/discovery-wave/batch', {
-      method:'POST', body:JSON.stringify({ excluded:mode.seen, batch_number:mode.batchNumber++ }),
-    });
-    if (sessionUser?.id !== mode.userId) return [];
-    const external = items.filter(track => track.discovery_external && !mode.seen.includes(track.id));
-    if (external.length) return external;
-  }
-  return [];
-}
-
-function discoveryHistory(userId) {
-  try {
-    const history = JSON.parse(localStorage.getItem(`music-discovery:${userId}`) || sessionStorage.getItem(`music-discovery:${userId}`) || 'null');
-    if (Array.isArray(history?.seen) && Number.isSafeInteger(history.batchNumber)) {
-      return { seen:history.seen.filter(id => typeof id === 'string' && /^hitmos:\d+$/.test(id)).slice(-250), batchNumber:history.batchNumber };
-    }
-  } catch {}
-  return { seen:[], batchNumber:0 };
-}
-
-function rememberDiscoveryBatch(mode, items) {
-  mode.seen = [...new Set([...mode.seen, ...items.filter(track => track.discovery_external).map(track => track.id)])].slice(-250);
-  try {
-    localStorage.setItem(`music-discovery:${mode.userId}`,JSON.stringify({ seen:mode.seen, batchNumber:mode.batchNumber }));
-  } catch {}
-}
-
-async function startDiscovery(event) {
-  const button = event.currentTarget;
-  if (connectRemoteActive() || connectPreparing) {
-    document.querySelector('#discovery-status').textContent = 'Сначала передай воспроизведение на это устройство';
-    return;
-  }
-  if (discoveryMode && queue[currentIndex] && !discoveryMode.exhausted) {
-    if (!document.querySelector('#player').getAttribute('src') && !webMediaPreparing) {
-      return playTrack(currentIndex,true,true,{ discovery:true });
-    }
-    return toggleLocalPlayback();
-  }
-  const generation = mediaRequestGate.generation;
-  const userId = sessionUser?.id;
-  const status = document.querySelector('#discovery-status');
-  button.disabled = true;
-  status.textContent = 'Собираем подборку…';
-  try {
-    const mode = { ...discoveryHistory(userId), userId, pending:null, moving:false, exhausted:false };
-    const items = await fetchDiscoveryBatch(mode);
-    if (!button.isConnected || sessionUser?.id !== userId) return;
-    if (generation !== mediaRequestGate.generation || connectRemoteActive() || waveClient.inFlight) {
-      status.textContent = 'Воспроизведение изменилось во время поиска. Нажми ▶, чтобы запустить открытия.';
-      return;
-    }
-    rememberDiscoveryBatch(mode,items);
-    if (!items.length) {
-      status.textContent = 'В проверенной части каталога совпадений нет. Нажми ▶, чтобы продолжить поиск.';
-      return;
-    }
-    stopWave();
-    discoveryMode = mode;
-    shuffleEnabled = false;
-    repeatMode = 'off';
-    document.querySelector('#shuffle').classList.remove('active');
-    const repeat = document.querySelector('#repeat');
-    repeat.classList.remove('active');
-    setRepeatIcon(repeat,'off');
-    playbackFailures.clear();
-    queue = items;
-    status.textContent = '';
-    currentIndex = -1;
-    renderDiscoveryStatus();
-    mode.pending = fetchDiscoveryBatch(mode).catch(() => []);
-    if (!await playTrack(0,true,true,{ discovery:true }) && discoveryMode === mode) await advanceDiscovery(1);
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-}
-
-async function advanceDiscovery(direction, remaining = 8) {
-  const mode = discoveryMode;
-  if (!mode || mode.moving || connectRemoteActive() || remaining <= 0) return;
-  mode.moving = true;
-  try {
-    let index = nextPlayableIndex(queue.length,currentIndex,direction,
-      i => i !== currentIndex && !playbackFailures.has(queue[i].id),false);
-    if (direction > 0 && queue.length - currentIndex <= 4 && !mode.pending) {
-      mode.pending = fetchDiscoveryBatch(mode).catch(() => []);
-    }
-    if (direction > 0 && index < 0) {
-      const items = await mode.pending;
-      if (discoveryMode !== mode) return;
-      mode.pending = null;
-      rememberDiscoveryBatch(mode,items);
-      queue = queue.slice(Math.max(0,currentIndex-24),currentIndex+1);
-      currentIndex = queue.length-1;
-      const available = items.filter(track => !playbackFailures.has(track.id));
-      if (!available.length) {
-        mode.exhausted = true;
-        const status = document.querySelector('#discovery-status');
-        if (status) status.textContent = 'В проверенной части каталога совпадений нет. Нажми ▶ на странице «Открытия», чтобы продолжить поиск.';
-        renderDiscoveryStatus();
-        return;
-      }
-      index = queue.length;
-      queue.push(...available);
-    }
-    if (index >= 0) mode.exhausted = false;
-    const selected = queue[index];
-    if (index >= 0 && !await playTrack(index,true,true,{ discovery:true }) && discoveryMode === mode && queue[currentIndex] === selected) {
-      playbackFailures.add(selected.id);
-      mode.moving = false;
-      return advanceDiscovery(direction,remaining-1);
-    }
-  } finally {
-    mode.moving = false;
-  }
-}
-
 async function toggleWaveDislike(track) {
   const userId=sessionUser?.id,next=!track.disliked;
   const button=document.querySelector('#player-dislike');button.disabled=true;
@@ -1452,8 +1329,8 @@ async function toggleWaveDislike(track) {
     if(sessionUser?.id!==userId)return;
     track.disliked=next;updatePlayerLike(track);
     if(next&&queue[currentIndex]===track)await moveWave(1);
-    document.querySelector('#discovery-feedback')?.remove();
-    const notice=document.createElement('div');notice.id='discovery-feedback';notice.className='discovery-feedback';notice.setAttribute('role','status');
+    document.querySelector('#wave-feedback')?.remove();
+    const notice=document.createElement('div');notice.id='wave-feedback';notice.className='wave-feedback';notice.setAttribute('role','status');
     notice.append(document.createTextNode(next?'Эта песня будет в конце волны. ':'Дизлайк отменён. '));
     if(next){const undo=document.createElement('button');undo.textContent='Отменить';notice.append(undo);undo.onclick=async()=>{
       if(sessionUser?.id!==userId){notice.remove();return;}
@@ -1462,108 +1339,6 @@ async function toggleWaveDislike(track) {
     const close=document.createElement('button');close.textContent='×';close.setAttribute('aria-label','Закрыть');close.onclick=()=>notice.remove();notice.append(close);document.body.append(notice);
   } catch(error){if(sessionUser?.id===userId)alert(error.message);}
   finally{if(sessionUser?.id===userId)button.disabled=false;}
-}
-
-async function dislikeCurrentDiscovery() {
-  const track=(discoveryMode||waveMode)?queue[currentIndex]:null,userId=sessionUser?.id;
-  if(waveMode&&track&&!track.discovery_external)return toggleWaveDislike(track);
-  if(!track?.discovery_external)return;
-  const button=document.querySelector('#player-dislike');button.disabled=true;
-  const body=JSON.stringify({source_id:track.source_id,artist:track.artist,title:track.title});
-  try {
-    await api('/api/v1/discovery-wave/dislike',{method:'POST',body});
-    if(sessionUser?.id!==userId)return;
-    const blocked=queue.filter(item=>item.artist===track.artist&&item.title===track.title).map(item=>item.id);
-    blocked.forEach(id=>playbackFailures.add(id));
-    if(queue[currentIndex]===track) {
-      document.querySelector('#player').pause();
-      await advanceDiscovery(1);
-    }
-    document.querySelector('#discovery-feedback')?.remove();
-    const notice=document.createElement('div');notice.id='discovery-feedback';notice.className='discovery-feedback';
-    notice.setAttribute('role','status');notice.append(document.createTextNode('Больше не рекомендуем эту песню. '));
-    const undo=document.createElement('button');undo.textContent='Отменить';notice.append(undo);
-    const close=document.createElement('button');close.textContent='×';close.setAttribute('aria-label','Закрыть');notice.append(close);
-    close.onclick=()=>notice.remove();
-    undo.onclick=async()=>{
-      if(sessionUser?.id!==userId){notice.remove();return;}
-      undo.disabled=true;
-      try{await api('/api/v1/discovery-wave/dislike',{method:'DELETE',body});blocked.forEach(id=>playbackFailures.delete(id));notice.remove();}
-      catch(error){undo.disabled=false;alert(error.message);}
-    };
-    document.body.append(notice);
-  }catch(error){if(sessionUser?.id===userId)alert(error.message);}
-  finally{if(sessionUser?.id===userId)button.disabled=false;}
-}
-
-async function toggleDiscoveryLike(track) {
-  if (track.savingLike) return;
-  const userId = sessionUser?.id;
-  track.savingLike = true;
-  updatePlayerLike(track);
-  const next = !track.liked;
-  try {
-    if (!track.local_track_id) {
-      const result = await api('/api/v1/hitmos/import', {
-        method:'POST', body:JSON.stringify({ source_id:track.source_id }),
-      });
-      if (sessionUser?.id !== userId) return;
-      track.local_track_id = result.track_id || await waitForOpenVkUpload(result.upload_id, () => sessionUser?.id === userId);
-      if (!track.local_track_id) throw new Error('Трек ещё обрабатывается. Нажми сердечко позже');
-    }
-    if (sessionUser?.id !== userId) return;
-    await api(`/api/v1/tracks/${track.local_track_id}/like`, { method:next?'PUT':'DELETE' });
-    track.liked = next;
-    if (activeView === 'liked' && sessionUser?.id === userId) await loadTracks();
-  } catch (error) {
-    if (sessionUser?.id === userId) alert(error.message);
-  } finally {
-    track.savingLike = false;
-    if (queue[currentIndex] === track && sessionUser?.id === userId) updatePlayerLike(track);
-  }
-}
-
-function renderDiscoveryStatus() {
-  const button = document.querySelector('#discovery-start');
-  if (!button) return;
-  const current = discoveryMode ? queue[currentIndex] : null;
-  const playing = Boolean(current && !document.querySelector('#player').paused);
-  const label = playing ? 'Пауза' : discoveryMode?.exhausted ? 'Поискать ещё' : current ? 'Продолжить слушать' : 'Слушать открытия';
-  if(button.closest('.signal-home')) {
-    button.innerHTML=icon(playing?'pause':'play')+' '+(playing?'Пауза':current?'Продолжить':'Слушать');
-    button.setAttribute('aria-label',label);
-    return;
-  }
-  button.textContent = playing ? '❚❚' : '▶';
-  button.setAttribute('aria-label',label);
-  button.title = label;
-  const section = button.closest('.wave-view');
-  section.classList.toggle('is-playing',playing);
-  const now = section.querySelector('#discovery-now');
-  now.hidden = !current;
-  now.querySelector('strong').textContent = current?.title || '';
-  now.querySelector('.discovery-artist').textContent = current?.artist || '';
-}
-
-async function loadDiscoveryView() {
-  const root = document.querySelector('#catalog-content');
-  root.innerHTML = `<section class="wave-view discovery-view" aria-labelledby="discovery-heading">
-    <div class="wave-orbit">
-      <div class="wave-ribbons" aria-hidden="true">${Array.from({length:8},(_,index)=>`<span style="--ring:${index}"></span>`).join('')}</div>
-      <button id="discovery-start" aria-label="Слушать открытия">▶</button>
-    </div>
-    <h2 id="discovery-heading">Открытия</h2>
-    <p class="wave-source">Только внешние треки из Hitmos</p>
-    <button class="wave-now" id="discovery-now" hidden aria-label="Открыть плеер">
-      <span class="discovery-cover" aria-hidden="true">♫</span>
-      <span class="wave-track-info"><strong></strong><span class="discovery-artist"></span></span>
-    </button>
-    <p id="discovery-status" role="status"></p>
-  </section>`;
-  root.querySelector('#discovery-start').onclick = startDiscovery;
-  root.querySelector('#discovery-now').onclick = () => document.querySelector('#now-cover').click();
-  if (!playerRestored) await restorePlayer();
-  renderDiscoveryStatus();
 }
 
 async function startWavePlayback(event) {

@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS listening_preferences (
   enabled BOOLEAN NOT NULL DEFAULT FALSE, generation INTEGER NOT NULL DEFAULT 0,
   started_at TIMESTAMPTZ
 );
+ALTER TABLE listening_preferences ADD COLUMN IF NOT EXISTS personalization_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS listening_sessions (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   playback_id UUID NOT NULL, auth_session_id BIGINT NOT NULL, generation INTEGER NOT NULL,

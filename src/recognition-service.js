@@ -25,7 +25,44 @@ export function createRecognitionService({db,storageDir,uploadDir,extractCover,d
   async function settings(){const rows=await db.prepare("SELECT key,value FROM app_settings WHERE key IN ('recognition_enabled','acoustid_client_key')").all(),values=Object.fromEntries(rows.map(row=>[row.key,row.value]));return{enabled:values.recognition_enabled===undefined?defaultEnabled:values.recognition_enabled==='true',clientKey:values.acoustid_client_key===undefined?defaultClientKey:values.acoustid_client_key};}
   async function saveSettings({enabled,keyProvided,clientKey}){await db.transaction(async tx=>{await tx.prepare(`INSERT INTO app_settings(key,value,updated_at) VALUES('recognition_enabled',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP`).run(enabled?'true':'false');if(keyProvided)await tx.prepare(`INSERT INTO app_settings(key,value,updated_at) VALUES('acoustid_client_key',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP`).run(clientKey);});return settings();}
   async function addCover(trackId,releaseGroupId){const track=await db.prepare('SELECT cover_key FROM tracks WHERE id=?').get(trackId);if(!track||track.cover_key)return;const response=await fetchImpl(`https://coverartarchive.org/release-group/${encodeURIComponent(releaseGroupId)}/front-500`,{headers:{'User-Agent':'FamilyMusic/1.0'},signal:AbortSignal.timeout(30000)});if(!response.ok)return;const bytes=Buffer.from(await response.arrayBuffer());if(!bytes.length||bytes.length>12*1024*1024)return;const temporary=path.join(uploadDir,`cover-${crypto.randomUUID()}.image`);fs.writeFileSync(temporary,bytes,{mode:0o640});try{const coverKey=await extractCover(temporary,trackId);if(coverKey)await db.prepare('UPDATE tracks SET cover_key=?,cover_checked=1 WHERE id=? AND cover_key IS NULL').run(coverKey,trackId);}finally{fs.rmSync(temporary,{force:true});}}
-  async function processNext(){if(busy)return false;const configured=await settings();if(!configured.enabled||!configured.clientKey)return false;busy=true;let job;try{const claimed=await db.prepare(`UPDATE recognition_jobs SET status='processing',attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT id FROM recognition_jobs WHERE status IN ('queued','retry') AND available_at<=CURRENT_TIMESTAMP ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`).run();job=claimed.rows[0];if(!job)return false;const track=await db.prepare('SELECT * FROM tracks WHERE id=?').get(job.track_id),source=sourcePath(track?.storage_key);if(!source)throw new Error('Исходный файл не найден');const fingerprint=JSON.parse(await execute('fpcalc',['-json',source]));const body=new URLSearchParams({client:configured.clientKey,duration:String(Math.round(fingerprint.duration)),fingerprint:fingerprint.fingerprint,meta:'recordings releases releasegroups'});const response=await fetchImpl('https://api.acoustid.org/v2/lookup',{method:'POST',body,signal:AbortSignal.timeout(30000)});if(!response.ok)throw new Error(`AcoustID: HTTP ${response.status}`);const lookup=await response.json();if(lookup.status!=='ok')throw new Error(`AcoustID: ${lookup.error?.message||'ошибка'}`);const candidates=recognitionCandidates(lookup,track.duration_seconds,fingerprint.duration),best=candidates[0];if(!best)await db.prepare("UPDATE recognition_jobs SET status='unmatched',candidates_json='[]',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(job.id);else if(best.confidence>=.8)await db.transaction(async tx=>{await tx.prepare("UPDATE tracks SET title=?,artist=?,album=CASE WHEN album='' THEN ? ELSE album END,year=COALESCE(year,?) WHERE id=?").run(best.title,best.artist,best.album||'',best.year,job.track_id);await tx.prepare("UPDATE recognition_jobs SET status='applied',confidence=?,suggested_title=?,suggested_artist=?,candidates_json=?,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(best.confidence,best.title,best.artist,JSON.stringify(candidates),job.id);});else await db.prepare("UPDATE recognition_jobs SET status='review',confidence=?,suggested_title=?,suggested_artist=?,candidates_json=?,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(best.confidence,best.title,best.artist,JSON.stringify(candidates),job.id);if(best&&best.confidence>=.8&&best.release_group_id)await addCover(job.track_id,best.release_group_id).catch(error=>logError('Не удалось загрузить обложку:',error.message));return true;}catch(error){const message=String(error.message||error).slice(0,1000),attempts=Number(job?.attempts||0);if(job)await db.prepare(`UPDATE recognition_jobs SET status=?,available_at=CURRENT_TIMESTAMP + (? * INTERVAL '1 second'),error=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`).run(attempts>=5?'failed':'retry',Math.min(3600,30*(2**Math.max(0,attempts-1))),message,job.id).catch(()=>{});logError('Ошибка распознавания:',message);return false;}finally{busy=false;}}
+  async function processNext(){
+    if(busy)return false;
+    const configured=await settings();
+    if(!configured.enabled||!configured.clientKey)return false;
+    busy=true;let job;
+    try{
+      const claimed=await db.prepare(`UPDATE recognition_jobs SET status='processing',attempts=attempts+1,updated_at=CURRENT_TIMESTAMP
+        WHERE id=(SELECT id FROM recognition_jobs WHERE status IN ('queued','retry') AND available_at<=CURRENT_TIMESTAMP ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`).run();
+      job=claimed.rows[0];if(!job)return false;
+      const track=await db.prepare('SELECT * FROM tracks WHERE id=?').get(job.track_id),source=sourcePath(track?.storage_key);
+      if(!source)throw new Error('Исходный файл не найден');
+      const fingerprint=JSON.parse(await execute('fpcalc',['-json',source]));
+      const body=new URLSearchParams({client:configured.clientKey,duration:String(Math.round(fingerprint.duration)),fingerprint:fingerprint.fingerprint,meta:'recordings releases releasegroups'});
+      const response=await fetchImpl('https://api.acoustid.org/v2/lookup',{method:'POST',body,signal:AbortSignal.timeout(30000)});
+      if(!response.ok)throw new Error(`AcoustID: HTTP ${response.status}`);
+      const lookup=await response.json();
+      if(lookup.status!=='ok')throw new Error(`AcoustID: ${lookup.error?.message||'ошибка'}`);
+      const candidates=recognitionCandidates(lookup,track.duration_seconds,fingerprint.duration),best=candidates[0];
+      const applied=await db.transaction(async tx=>{
+        // A manual dismissal/edit while the provider was running takes precedence.
+        const current=await tx.prepare('SELECT status FROM recognition_jobs WHERE id=? FOR UPDATE').get(job.id);
+        if(current?.status!=='processing')return false;
+        if(!best)await tx.prepare("UPDATE recognition_jobs SET status='unmatched',candidates_json='[]',error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(job.id);
+        else if(best.confidence>=.8){
+          await tx.prepare("UPDATE tracks SET title=?,artist=?,album=CASE WHEN album='' THEN ? ELSE album END,year=COALESCE(year,?) WHERE id=?").run(best.title,best.artist,best.album||'',best.year,job.track_id);
+          await tx.prepare("UPDATE recognition_jobs SET status='applied',confidence=?,suggested_title=?,suggested_artist=?,candidates_json=?,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(best.confidence,best.title,best.artist,JSON.stringify(candidates),job.id);
+        }else await tx.prepare("UPDATE recognition_jobs SET status='review',confidence=?,suggested_title=?,suggested_artist=?,candidates_json=?,error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(best.confidence,best.title,best.artist,JSON.stringify(candidates),job.id);
+        return true;
+      });
+      if(applied&&best&&best.confidence>=.8&&best.release_group_id)await addCover(job.track_id,best.release_group_id).catch(error=>logError('Не удалось загрузить обложку:',error.message));
+      return true;
+    }catch(error){
+      const message=String(error.message||error).slice(0,1000),attempts=Number(job?.attempts||0);
+      if(job)await db.prepare(`UPDATE recognition_jobs SET status=?,available_at=CURRENT_TIMESTAMP + (? * INTERVAL '1 second'),error=?,updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND status='processing'`).run(attempts>=5?'failed':'retry',Math.min(3600,30*(2**Math.max(0,attempts-1))),message,job.id).catch(()=>{});
+      logError('Ошибка распознавания:',message);return false;
+    }finally{busy=false;}
+  }
   const guardedProcessNext=()=>guardQueue(db,'recognition',false,processNext);
   async function recover(){await guardQueue(db,'recognition',true,()=>db.prepare("UPDATE recognition_jobs SET status='retry',available_at=CURRENT_TIMESTAMP WHERE status='processing'").run());return guardedProcessNext();}
   return{settings,saveSettings,addCover,processNext:guardedProcessNext,recover};

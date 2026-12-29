@@ -36,12 +36,3 @@ test('late home response cannot replace a different view',async()=>{
   const task=f.context.loadOverview();f.context.activeView='albums';f.root.innerHTML='Albums';done();await task;
   assert.equal(f.root.innerHTML,'Albums');
 });
-
-test('discovery state can update the home CTA without the standalone wave layout',()=>{
-  const button={closest:selector=>selector==='.signal-home'?{}:null,setAttribute(){}};
-  const context=vm.createContext({document:{querySelector:selector=>selector==='#discovery-start'?button:{paused:true}},
-    discoveryMode:null,queue:[],currentIndex:-1,icon:name=>`<i>${name}</i>`});
-  const status=source.slice(source.indexOf('function renderDiscoveryStatus()'),source.indexOf('\nasync function loadDiscoveryView()'));
-  vm.runInContext(status+'\nrenderDiscoveryStatus();',context);
-  assert.match(button.innerHTML,/Слушать/);
-});

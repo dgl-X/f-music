@@ -1,0 +1,27 @@
+[Unit]
+Description=f-music incremental audio features (operator host)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/path/to/music-server
+ExecStart=/path/to/python-venv/bin/python scripts/audio-features/sync.py --config /private/path/audio-index-config.json
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=150%
+MemoryMax=2G
+MemorySwapMax=0
+TimeoutStartSec=10min
+KillMode=control-group
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/private/path/audio-index-state
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true

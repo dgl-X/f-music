@@ -93,3 +93,18 @@ test('recognition HTTP controller ignores unrelated routes',async()=>{
   assert.equal(await controller.handle({method:'GET'},{},new URL('http://local/api/tracks'),{is_admin:1}),false);
   assert.deepEqual(responses,[]);
 });
+
+test('dismissed jobs stay out of attention and retry-all does not resurrect them',async()=>{
+  const queries=[];
+  const db={prepare(sql){queries.push(sql);return{all:async()=>[],run:async()=>({changes:0})};}};
+  const {controller}=setup({db,recognition:{settings:async()=>({enabled:false})}});
+  await controller.handle({method:'GET'},{},new URL('http://local/api/recognition'),{is_admin:1});
+  assert.match(queries[0],/status<>'ignored' AND \(recognition_jobs.status<>'applied' OR tracks.cover_key IS NULL\)/);
+  await controller.handle({method:'POST'},{},new URL('http://local/api/recognition/retry-all'),{is_admin:1});
+  assert.match(queries.at(-1),/IN \('unmatched','failed'\)/);
+});
+test('bulk requests above the safe limit are rejected without silently truncating selections',async()=>{
+  const {controller,responses}=setup({db:{prepare(){assert.fail('oversize request must not execute SQL');}}});
+  await controller.handle({method:'POST',body:{action:'ignore',ids:Array.from({length:501},(_,i)=>i+1)}},{},new URL('http://local/api/recognition/bulk'),{is_admin:1});
+  assert.equal(responses.at(-1).status,400);
+});

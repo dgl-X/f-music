@@ -40,8 +40,8 @@ test('settings sections and internal 404 survive a refresh', () => {
 });
 
 test('external discoveries use a separate top-level route', () => {
-  assert.equal(parseWebRoute('/discovery').view,'discovery');
-  assert.equal(webRouteForState({ view:'discovery' }),'/discovery');
+  assert.equal(parseWebRoute('/discovery').view,'overview');
+  assert.equal(webRouteForState({ view:'discovery' }),'/liked');
   assert.equal(parseWebRoute('/wave').view,'wave');
 });
 

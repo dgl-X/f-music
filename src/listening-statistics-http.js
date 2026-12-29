@@ -1,11 +1,19 @@
 import {listeningPeriod} from './measured-statistics.js';
 
-export function createListeningStatisticsHttp({ statistics,events,measured,readJson,sendJson }) {
+export function createListeningStatisticsHttp({ statistics,events,measured,taste,readJson,sendJson }) {
   async function sessionSettings(value,user){
     const scope=await events.journalScope?.(user);
     return scope?{...value,journal_scope:scope}:value;
   }
   async function handle(req,res,url,user) {
+    if(url.pathname==='/api/statistics/taste'&&taste){
+      if(req.method==='GET'){sendJson(res,200,await taste.personal(user.id));return true;}
+      if(req.method==='PUT'){
+        const body=await readJson(req,1024);
+        if(typeof body?.enabled!=='boolean'){sendJson(res,400,{error:'Укажите enabled как true или false'});return true;}
+        sendJson(res,200,await taste.configure(user.id,body.enabled));return true;
+      }
+    }
     if(url.pathname==='/api/statistics/settings'){
       if(req.method==='GET'){sendJson(res,200,await sessionSettings(await events.settings(user.id),user));return true;}
       if(req.method==='PUT'){

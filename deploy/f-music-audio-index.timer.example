@@ -1,0 +1,11 @@
+[Unit]
+Description=Check f-music for new local audio
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

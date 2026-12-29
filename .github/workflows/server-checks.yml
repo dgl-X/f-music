@@ -43,6 +43,8 @@ jobs:
           node scripts/check-git-history-secrets.mjs
       - name: Запустить тесты
         run: npm test
+      - name: Проверить очередь аудиопризнаков без модели
+        run: npm run test:audio-features
       - name: Проверить совместимость протокола и схем с baseline v0.1.1
         run: npm run test:federation:baseline
       - name: Проверить зависимости
@@ -250,3 +252,21 @@ jobs:
         run: |
           node --input-type=module -e 'import pg from "pg";const client=new pg.Client({connectionString:process.env.CONNECT_TEST_DATABASE_URL});await client.connect();await client.query("CREATE DATABASE family_music_statistics_test");await client.end();'
           npm run test:statistics:integration
+      - name: Проверить профиль прослушиваний и согласие
+        env:
+          DATABASE_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/fm_wave_test_taste_ci
+        run: |
+          node --input-type=module -e 'import pg from "pg";const client=new pg.Client({connectionString:process.env.CONNECT_TEST_DATABASE_URL});await client.connect();await client.query("CREATE DATABASE fm_wave_test_taste_ci");await client.end();'
+          npm run test:listening:taste
+      - name: Проверить горячее обновление индекса волны
+        env:
+          DATABASE_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/fm_wave_test_index_ci
+        run: |
+          node --input-type=module -e 'import pg from "pg";const client=new pg.Client({connectionString:process.env.CONNECT_TEST_DATABASE_URL});await client.connect();await client.query("CREATE DATABASE fm_wave_test_index_ci");await client.end();'
+          npm run test:wave:index
+      - name: Проверить скрытие записей распознавания
+        env:
+          DATABASE_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/fm_recognition_test_ci
+        run: |
+          node --input-type=module -e 'import pg from "pg";const client=new pg.Client({connectionString:process.env.CONNECT_TEST_DATABASE_URL});await client.connect();await client.query("CREATE DATABASE fm_recognition_test_ci");await client.end();'
+          npm run test:recognition:integration

@@ -1,5 +1,7 @@
 import { randomInt as cryptoRandomInt } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { stat, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 
 const PROFILE_LIMIT = 12;
 const RECOMMENDATION_LIMIT = 24;
@@ -43,20 +45,47 @@ export function orderWithSimilarTracks(order, likedIds, embeddings, current, ran
   return ordinary;
 }
 
+export function parseWavePilot(text) {
+  const { userId, vectors, revision } = JSON.parse(text);
+  if (!Number.isSafeInteger(userId) || userId < 1 || !vectors || Array.isArray(vectors)) throw new Error('invalid index');
+  const embeddings = new Map(Object.entries(vectors));
+  for (const vector of embeddings.values()) {
+    if (!Array.isArray(vector) || vector.length !== 200 || !vector.every(Number.isFinite)) throw new Error('invalid embedding');
+    const norm = vector.reduce((sum, value) => sum + value * value, 0);
+    if (norm < 0.998 || norm > 1.002) throw new Error('unnormalized embedding');
+  }
+  return { userId, embeddings, revision: typeof revision === 'string' ? revision : createHash('sha256').update(text).digest('hex') };
+}
+const MAX_INDEX_BYTES = 64 * 1024 * 1024;
 export function loadWavePilot(path) {
   if (!path) return null;
   try {
-    const { userId, vectors } = JSON.parse(readFileSync(path, 'utf8'));
-    if (!Number.isSafeInteger(userId) || userId < 1) throw new Error('invalid account ID');
-    const embeddings = new Map(Object.entries(vectors));
-    for (const vector of embeddings.values()) {
-      if (!Array.isArray(vector) || vector.length !== 200 || !vector.every(Number.isFinite)) {
-        throw new Error('invalid embedding');
-      }
-    }
-    return { userId, embeddings };
+    if (statSync(path).size > MAX_INDEX_BYTES) throw new Error('index too large');
+    return parseWavePilot(readFileSync(path, 'utf8'));
   } catch (error) {
     console.warn('Wave personalization disabled:', error.message);
     return null;
   }
+}
+
+/** A bad/missing replacement never discards the last valid index. No playback mutation. */
+export function createWavePilotCache(path, { intervalMs = 5000, now = Date.now, warn = console.warn } = {}) {
+  let current = loadWavePilot(path), signature = null, checkedAt = -Infinity, pending = null;
+  async function refresh() {
+    if (!path || pending || now() - checkedAt < intervalMs) return pending;
+    checkedAt = now();
+    pending = (async () => {
+      try {
+        const info = await stat(path), nextSignature = [info.ino, info.size, info.mtimeMs].join(':');
+        if (nextSignature === signature) return;
+        if (info.size > MAX_INDEX_BYTES) throw new Error('index too large');
+        const candidate = parseWavePilot(await readFile(path, 'utf8'));
+        current = candidate; signature = nextSignature;
+      } catch { warn('Wave index refresh failed; retaining last valid index'); }
+    })();
+    try { await pending; } finally { pending = null; }
+  }
+  const timer = path ? setInterval(() => { void refresh(); }, Math.max(100, intervalMs)) : null;
+  timer?.unref();
+  return { get() { void refresh(); return current; }, refresh, close() { if (timer) clearInterval(timer); } };
 }

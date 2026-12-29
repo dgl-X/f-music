@@ -1,4 +1,3 @@
-import { createDiscoveryWave } from './discovery-wave.js';
 import { featureEnabled, handleMediaFeatureSettings } from './media-feature-settings.js';
 import { createHitmosCatalog } from './hitmos-search.js';
 import crypto from 'node:crypto';
@@ -38,6 +37,7 @@ import { createOpenVkProvider } from './openvk-provider.js';
 import { createOpenVkHttpController } from './openvk-http.js';
 import { createAdminObservabilityService } from './admin-observability.js';
 import { createListeningStatistics } from './listening-statistics.js';
+import { createListeningTaste } from './listening-taste.js';
 import { createListeningEvents } from './listening-events.js';
 import { createMeasuredStatistics } from './measured-statistics.js';
 import { createListeningStatisticsHttp } from './listening-statistics-http.js';
@@ -141,12 +141,11 @@ const federationCatalogEvents = createFederationCatalogEvents({ db, federationTr
 const connectHttp = createConnectHttpController({ connect, readJson, sendJson, events:connectEvents });
 const listeningEvents=createListeningEvents({db,connectEnabled:config.connectEnabled});
 const listeningStatisticsHttp=createListeningStatisticsHttp({statistics:createListeningStatistics({db}),
-  events:listeningEvents,measured:createMeasuredStatistics({db,events:listeningEvents}),readJson,sendJson});
+  events:listeningEvents,taste:createListeningTaste({db}),measured:createMeasuredStatistics({db,events:listeningEvents}),readJson,sendJson});
 const accountHttp = createAccountHttpController({ db, authentication, registrationEnabled, readJson, sendJson });
 const authenticationHttp = createAuthenticationHttpController({ db, authentication, registrationEnabled, readJson, sendJson });
 const uploadHttp = createUploadHttpController({ uploads, readJson, sendJson });
 const hitmosCatalog = createHitmosCatalog();
-const discoveryWave = createDiscoveryWave({ db, hitmos:hitmosCatalog });
 const hitmosHttp = createOpenVkHttpController({ db, readJson, sendJson, source:'hitmos',
   provider:createOpenVkProvider({ db, uploadDir, maxUploadBytes:config.maxUploadBytes, external:hitmosCatalog }) });
 const openVkHttp = createOpenVkHttpController({ db, provider:openVk, readJson, sendJson });
@@ -265,7 +264,6 @@ const collectionHttp = createCollectionHttpController({
   sendJson,
 });
 const discoveryHttp = createDiscoveryHttpController({
-  discoveryWave,
   catalog,
   db,
   decodeReference:decodeRemoteReference,

@@ -41,3 +41,19 @@ test('recognition worker applies bounded retry policy when source is missing', a
   assert.deepEqual(failed.params.slice(0,2),['failed',480]);
   assert.equal(errors.length,1);
 });
+
+test('provider response cannot undo dismissal or overwrite track metadata after manual action',async()=>{
+  const fs=await import('node:fs/promises'),os=await import('node:os'),path=await import('node:path');
+  const folder=await fs.mkdtemp(path.join(os.tmpdir(),'recognition-ignore-'));await fs.writeFile(path.join(folder,'fixture.mp3'),'fixture');
+  const writes=[];
+  const db={prepare(){return{
+    all:async()=>[{key:'recognition_enabled',value:'true'},{key:'acoustid_client_key',value:'fixture'}],
+    run:async()=>({rows:[{id:7,track_id:'fixture',attempts:1}]}),get:async()=>({storage_key:'fixture.mp3',duration_seconds:200}),
+  };},transaction:async callback=>callback({prepare(sql){return{get:async()=>({status:'ignored'}),run:async()=>writes.push(sql)};}})};
+  try{
+    const service=createRecognitionService({db,storageDir:folder,uploadDir:folder,extractCover:async()=>null,
+      execute:async()=>JSON.stringify({duration:200,fingerprint:'fixture'}),
+      fetchImpl:async()=>({ok:true,json:async()=>({status:'ok',results:[]})})});
+    assert.equal(await service.processNext(),true);assert.deepEqual(writes,[]);
+  }finally{await fs.rm(folder,{recursive:true,force:true});}
+});

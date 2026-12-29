@@ -1,7 +1,7 @@
 function parseCandidates(value){try{return JSON.parse(value||'[]');}catch{return[];}}
 
 function selectedIds(value) {
-  return Array.isArray(value) ? [...new Set(value.map(Number).filter(Number.isSafeInteger))].slice(0, 500) : [];
+  return Array.isArray(value) ? [...new Set(value.map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))] : [];
 }
 
 function optionalMetadata(fields) {
@@ -32,7 +32,7 @@ export function createRecognitionHttpController({db,recognition,readJson,sendJso
     }
     if(url.pathname==='/api/recognition'&&req.method==='GET'){
       if(admin(res,user))return true;const [items,states,settings]=await Promise.all([
-        db.prepare(`SELECT recognition_jobs.id,recognition_jobs.status,recognition_jobs.confidence,recognition_jobs.suggested_title,recognition_jobs.suggested_artist,recognition_jobs.candidates_json,recognition_jobs.error,recognition_jobs.updated_at,tracks.id AS track_id,tracks.title,tracks.artist,tracks.filename,tracks.duration_seconds,tracks.album,tracks.genre,tracks.year,tracks.cover_key FROM recognition_jobs JOIN tracks ON tracks.id=recognition_jobs.track_id WHERE recognition_jobs.status<>'applied' OR tracks.cover_key IS NULL ORDER BY recognition_jobs.updated_at DESC`).all(),
+        db.prepare(`SELECT recognition_jobs.id,recognition_jobs.status,recognition_jobs.confidence,recognition_jobs.suggested_title,recognition_jobs.suggested_artist,recognition_jobs.candidates_json,recognition_jobs.error,recognition_jobs.updated_at,tracks.id AS track_id,tracks.title,tracks.artist,tracks.filename,tracks.duration_seconds,tracks.album,tracks.genre,tracks.year,tracks.cover_key FROM recognition_jobs JOIN tracks ON tracks.id=recognition_jobs.track_id WHERE recognition_jobs.status<>'ignored' AND (recognition_jobs.status<>'applied' OR tracks.cover_key IS NULL) ORDER BY recognition_jobs.updated_at DESC`).all(),
         db.prepare('SELECT status,count(*) AS count FROM recognition_jobs GROUP BY status').all(),recognition.settings()]);
       return reply(res,200,{enabled:settings.enabled&&Boolean(settings.clientKey),states:Object.fromEntries(states.map(item=>[item.status,Number(item.count)])),items:items.map(item=>({...item,confidence:item.confidence==null?null:Number(item.confidence),duration_seconds:Number(item.duration_seconds||0),candidates:parseCandidates(item.candidates_json),cover_url:item.cover_key?`${apiPrefix}/tracks/${item.track_id}/cover`:null,candidates_json:undefined,cover_key:undefined}))});
     }
@@ -40,12 +40,13 @@ export function createRecognitionHttpController({db,recognition,readJson,sendJso
       if(admin(res,user))return true;const result=await db.prepare(`INSERT INTO recognition_jobs(track_id,status) SELECT id,'queued' FROM tracks WHERE artist='Неизвестный исполнитель' ON CONFLICT(track_id) DO NOTHING`).run();runSoon(recognition.processNext);return reply(res,200,{queued:result.changes});
     }
     if(url.pathname==='/api/recognition/retry-all'&&req.method==='POST'){
-      if(admin(res,user))return true;const result=await db.prepare("UPDATE recognition_jobs SET status='queued',attempts=0,error=NULL,available_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE status IN ('ignored','unmatched','failed')").run();runSoon(recognition.processNext);return reply(res,200,{queued:result.changes});
+      if(admin(res,user))return true;const result=await db.prepare("UPDATE recognition_jobs SET status='queued',attempts=0,error=NULL,available_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE status IN ('unmatched','failed')").run();runSoon(recognition.processNext);return reply(res,200,{queued:result.changes});
     }
     if(url.pathname==='/api/recognition/bulk'&&req.method==='POST'){
       if(admin(res,user))return true;
       const body=await readJson(req),ids=selectedIds(body.ids),action=String(body.action||'');
       if(!ids.length)return reply(res,400,{error:'Не выбраны задания'});
+      if(ids.length>500)return reply(res,400,{error:'Не более 500 заданий за один запрос'});
       if(!['apply','retry','ignore','metadata'].includes(action))return reply(res,400,{error:'Некорректное массовое действие'});
       const jobs=await db.prepare('SELECT * FROM recognition_jobs WHERE id = ANY(@ids)').all({ids});
       let updated=0;const covers=[];

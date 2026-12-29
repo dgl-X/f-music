@@ -72,8 +72,11 @@ test('local Wave dislikes are scoped to the authenticated user and can be undone
   assert.match(writes[1].sql,/WHERE user_id=\? AND track_id=\?/);
   assert.deepEqual(h.responses.map(item=>item.value.disliked),[true,false]);
 });
-test('external discovery feedback is distinct from local Wave prioritization',async()=>{
-  const calls=[];const h=harness({body:{source_id:'42',artist:'Artist',title:'Track'},discoveryWave:{dislike:async(...args)=>{calls.push(args);return true;}}});
-  await h.controller.handle({method:'POST'},{},new URL('https://music.test/api/discovery-wave/dislike'),{id:8},'/api/v1');
-  assert.equal(calls[0][0],8);assert.equal(calls[0][2],true);assert.equal(h.responses[0].status,200);
+test('retired external wave routes return Gone without database or provider work',async()=>{
+  const h=harness();
+  for(const [path,method] of [['batch','POST'],['dislike','POST'],['dislike','DELETE']]) {
+    assert.equal(await h.controller.handle({method},{},new URL('https://music.test/api/discovery-wave/'+path),{id:8},'/api/v1'),true);
+  }
+  assert.deepEqual(h.responses.map(item=>item.status),[410,410,410]);
+  assert.ok(h.responses.every(item=>item.value.error_code==='external_wave_removed'));
 });

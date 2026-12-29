@@ -1,0 +1,13 @@
+{
+  "host": "root@music.example.com",
+  "ssh_key": "/private/ssh/id_ed25519",
+  "known_hosts": "/private/ssh/known_hosts",
+  "remote_node": "/opt/family-music/runtime/bin/node",
+  "remote_app": "/opt/family-music",
+  "remote_bridge": "/usr/local/lib/f-music-audio-index/bridge.mjs",
+  "remote_index": "/etc/family-music/wave-pilot.json",
+  "model_path": "/private/models/msd-musicnn-1.pb",
+  "state_dir": "/private/audio-index-state",
+  "batch_size": 2,
+  "adopt_legacy_index": false
+}

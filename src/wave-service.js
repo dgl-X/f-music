@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import { createCatalogService } from './catalog-service.js';
 import { featureEnabled } from './media-feature-settings.js';
 import { includeNewWaveTracks, deprioritizeWaveOrder, moveWaveDislikesToTail } from './wave-order.js';
-import { loadWavePilot, orderWithSimilarTracks } from './wave-personal.js';
+import { createWavePilotCache, orderWithSimilarTracks } from './wave-personal.js';
+import { loadListeningTaste, orderWithListeningTaste } from './listening-taste.js';
 import { guardWaveRenderer } from './wave-connect.js';
 
 const WINDOW_SIZE = 4;
@@ -21,8 +22,8 @@ export function validateWaveCommand(body, creating = false) {
 }
 
 /** The full order stays on the server. Only the current track and a bounded preview leave it. */
-export function createWaveService({ db, randomInt = crypto.randomInt, connectEnabled = false }) {
-  const pilot = loadWavePilot(process.env.FM_WAVE_PILOT_FILE);
+export function createWaveService({ db, randomInt = crypto.randomInt, connectEnabled = false,
+  pilotCache = createWavePilotCache(process.env.FM_WAVE_PILOT_FILE) }) {
 
   function shuffled(ids, current = null) {
     const order = [...ids];
@@ -35,10 +36,16 @@ export function createWaveService({ db, randomInt = crypto.randomInt, connectEna
   }
 
   async function profile(tx, userId) {
-    if (!pilot || !await featureEnabled(tx, 'wave_recommendations')) return [];
-    const likes = await tx.prepare('SELECT track_id FROM track_likes WHERE user_id=? ORDER BY created_at DESC,track_id').all(userId);
-    return likes.map(row => row.track_id).filter(id => pilot.embeddings.has(id));
+    const pilot = pilotCache.get();
+    if (!await featureEnabled(tx, 'wave_recommendations')) return { anchors: [], taste: [], indexRevision: null };
+    const taste = await loadListeningTaste(tx, userId);
+    const likes = pilot ? await tx.prepare('SELECT track_id FROM track_likes WHERE user_id=? ORDER BY created_at DESC,track_id').all(userId) : [];
+    const anchors = [...new Set([...likes.map(row => row.track_id).filter(id => pilot.embeddings.has(id)).slice(0, taste.length ? 8 : undefined), ...taste.slice(0, 4).map(row => row.id)])]
+      .filter(id => pilot?.embeddings.has(id));
+    return { anchors, taste, indexRevision: pilot?.revision || null, embeddings: pilot?.embeddings };
   }
+
+  const profileKey = profile => JSON.stringify([profile.indexRevision, profile.anchors, profile.taste.map(row => [row.id, row.long_listens])]);
 
   async function disliked(tx,userId) {
     return (await tx.prepare('SELECT track_id FROM track_dislikes WHERE user_id=? ORDER BY track_id').all(userId)).map(row=>row.track_id);
@@ -46,13 +53,14 @@ export function createWaveService({ db, randomInt = crypto.randomInt, connectEna
 
   function cycleOrder(ids, likes, current = null, dislikes = []) {
     const order = shuffled(ids, current);
-    return deprioritizeWaveOrder(likes.length ? orderWithSimilarTracks(order, likes, pilot.embeddings, current, randomInt) : order,dislikes);
+    const similar = likes.anchors.length ? orderWithSimilarTracks(order, likes.anchors, likes.embeddings, current, randomInt) : order;
+    return deprioritizeWaveOrder(orderWithListeningTaste(similar, likes.taste, current, randomInt), dislikes);
   }
 
   function refreshRemaining(state, allowed, likes) {
-    const profileKey = likes.join(',');
-    if (state.profileKey === profileKey) return;
-    state.profileKey = profileKey;
+    const key = profileKey(likes);
+    if (state.profileKey === key) return;
+    state.profileKey = key;
     const remaining = state.order.slice(state.index);
     let reserve = Math.max(0, WINDOW_SIZE - state.future.filter(id => allowed.has(id)).length);
     let boundary = 0;
@@ -113,7 +121,7 @@ export function createWaveService({ db, randomInt = crypto.randomInt, connectEna
       const ids = await candidates(tx, userId, body.source);
       const likes = await profile(tx, userId);
       const order = cycleOrder(ids, likes, null, await disliked(tx,userId));
-      const state = { current: order[0] || null, order, index: order.length ? 1 : 0, past: [], future: [], profileKey: likes.join(',') };
+      const state = { current: order[0] || null, order, index: order.length ? 1 : 0, past: [], future: [], profileKey: profileKey(likes) };
       await tx.prepare(`INSERT INTO wave_sessions(id,user_id,source,state_json) VALUES(?,?,?,?::jsonb) ON CONFLICT(id) DO NOTHING`)
         .run(body.operation_id, userId, body.source, JSON.stringify(state));
       const row = await tx.prepare('SELECT * FROM wave_sessions WHERE id=? AND user_id=? FOR UPDATE').get(body.operation_id, userId);
@@ -162,7 +170,7 @@ export function createWaveService({ db, randomInt = crypto.randomInt, connectEna
         if (selected && current) state.future.unshift(current);
       } else {
         const likes = await profile(tx, userId);
-        if (pilot) refreshRemaining(state, allowed, likes);
+        refreshRemaining(state, allowed, likes);
         const dislikes = await disliked(tx,userId);
         moveWaveDislikesToTail(state,dislikes);
         while (state.future.length && !selected) {
